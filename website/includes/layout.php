@@ -69,6 +69,12 @@ function render_header(array $page = []): void {
     <?= $page['extra_head'] ?? '' ?>
 </head>
 <body class="<?= e(trim(($page['body_class'] ?? '') . ($memberPortal ? ' member-portal' : ''))) ?>">
+<?php if (!$memberPortal && !empty($_SESSION['admin_id']) && !empty($_SESSION['admin_website_preview'])): ?>
+<style>
+.admin-preview-rail{position:fixed;z-index:9998;left:0;top:0;bottom:0;width:56px;background:#202a39;color:#fff;display:flex;flex-direction:column;align-items:center;gap:12px;padding:14px 5px;box-shadow:2px 0 8px #0002}.admin-preview-rail a{width:42px;height:42px;border-radius:4px;background:#2d394b;color:#fff;display:grid;place-items:center;text-decoration:none;font-size:17px}.admin-preview-rail a:hover{background:#0877bd}.admin-preview-rail .rail-spacer{flex:1}.admin-preview-rail~.site-header,.admin-preview-rail~.topnav,.admin-preview-rail~main,.admin-preview-rail~footer{margin-left:56px}.admin-preview-rail~main .member-portal-shell{margin-left:0}@media(max-width:650px){.admin-preview-rail{width:42px}.admin-preview-rail a{width:34px;height:34px}.admin-preview-rail~.site-header,.admin-preview-rail~.topnav,.admin-preview-rail~main,.admin-preview-rail~footer{margin-left:42px}}
+</style>
+<aside class="admin-preview-rail" aria-label="Administrator preview toolbar"><a href="<?= e($config['base_url']) ?>/admin/dashboard.php" title="Admin Dashboard"><i class="fa fa-home"></i></a><a href="<?= e($config['base_url']) ?>/admin/my-members.php" title="Search Members"><i class="fa fa-folder-open"></i></a><a href="<?= e(site_url('member-dashboard.php')) ?>" title="Member Dashboard"><i class="fa fa-user"></i></a><a href="<?= e($config['base_url']) ?>/admin/toolbox/form-manager/index.php" title="Form Manager"><i class="fa fa-pencil"></i></a><span class="rail-spacer"></span><a href="<?= e($config['base_url']) ?>/admin/dashboard.php" title="Back to Admin"><i class="fa fa-times"></i></a></aside>
+<?php endif; ?>
 <a class="skip-link" href="#main">Skip to content</a>
 
 <!-- Logo + contact actions -->
@@ -136,9 +142,19 @@ function render_header(array $page = []): void {
 <main id="main">
 <?php if ($memberPortal): ?>
 <div class="member-portal-shell">
-    <div class="member-portal-rail" aria-hidden="true">
-        <i class="fa fa-bars"></i><i class="fa fa-home"></i><i class="fa fa-folder-open-o"></i><i class="fa fa-code"></i><i class="fa fa-search"></i><i class="fa fa-comments"></i><i class="fa fa-pencil"></i><i class="fa fa-user"></i><i class="fa fa-refresh"></i><i class="fa fa-times"></i>
-    </div>
+    <nav class="member-portal-rail" aria-label="Member quick navigation">
+        <a href="<?= e(site_url('member-dashboard.php')) ?>" title="Member dashboard" aria-label="Member dashboard"><i class="fa fa-bars" aria-hidden="true"></i></a>
+        <a href="<?= e(site_url('member-dashboard.php')) ?>" title="Home" aria-label="Home"><i class="fa fa-home" aria-hidden="true"></i></a>
+        <a href="<?= e(site_url('contact-details.php')) ?>" title="Manage listing" aria-label="Manage listing"><i class="fa fa-folder-open-o" aria-hidden="true"></i></a>
+        <a href="<?= e(site_url('listing-details.php')) ?>" title="Listing details" aria-label="Listing details"><i class="fa fa-code" aria-hidden="true"></i></a>
+        <a href="<?= e(site_url('search.php')) ?>" title="Search directory" aria-label="Search directory"><i class="fa fa-search" aria-hidden="true"></i></a>
+        <a href="<?= e(site_url('blog.php')) ?>" title="Community articles" aria-label="Community articles"><i class="fa fa-comments" aria-hidden="true"></i></a>
+        <a href="<?= e(site_url('blog.php')) ?>" title="Write articles" aria-label="Write articles"><i class="fa fa-pencil" aria-hidden="true"></i></a>
+        <a href="<?= e(site_url('member-billing.php')) ?>" title="Account" aria-label="Account"><i class="fa fa-user" aria-hidden="true"></i></a>
+        <span class="rail-spacer"></span>
+        <a href="<?= e(site_url('member-dashboard.php')) ?>" title="Refresh dashboard" aria-label="Refresh dashboard"><i class="fa fa-refresh" aria-hidden="true"></i></a>
+        <a href="<?= e(site_url('logout.php')) ?>" title="Log out" aria-label="Log out"><i class="fa fa-times" aria-hidden="true"></i></a>
+    </nav>
     <aside class="member-portal-sidebar" aria-label="Member account navigation">
         <div class="member-profile-card">
             <?php if ($memberAccount['profile_photo'] !== ''): ?>

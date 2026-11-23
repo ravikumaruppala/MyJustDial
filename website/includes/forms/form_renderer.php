@@ -151,6 +151,10 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
     if (empty($s['inputView']) || !empty($s['adminOnly'])) { return ''; }      // hidden from the public form
 
     $label = form_label_text($f['label']);
+    $widgetName = form_field_widget_name($f);
+    if ($widgetName !== null) {
+        return render_database_widget($pdo, $widgetName);
+    }
 
     // ----- display-only items -----
     switch ($type) {
@@ -181,7 +185,9 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
                 }
                 return render_form_php_template($templateName, ['mjd_member_photos' => $photos, 'mjd_member_id' => $memberId, 'mjd_form_errors' => $errors]);
             }
-            if (preg_match('/^\s*\[widget=/i', $content)) { return ''; }            // theme widgets are not supported
+            if (preg_match('/^\s*\[widget=([A-Za-z0-9_\-]+)\]/i', $content, $widgetMatch)) {
+                return render_database_widget($pdo, $widgetMatch[1]);
+            }
             // The default "Form Title" placeholder (field name "title") becomes the form's heading.
             if ($f['name'] === 'title' && strpos($content, '<') === false) {
                 return '<div class="mjd-section"><h3>' . e($form['title'] !== '' ? $form['title'] : strip_tags($label)) . '</h3></div>';

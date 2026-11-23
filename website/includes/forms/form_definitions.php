@@ -113,9 +113,16 @@ function form_display_only_types(): array {
     return ['section', 'html', 'help_alert', 'honeypot', 'captcha', 'submit'];
 }
 
+function form_field_widget_name(array $field): ?string {
+    if (preg_match('/^\s*\[widget=([A-Za-z0-9_-]+)\]\s*$/i', (string)($field['label'] ?? ''), $matches)) {
+        return $matches[1];
+    }
+    return null;
+}
+
 /** True when the field is shown to visitors and its posted value should be read. */
 function form_field_accepts_input(array $field): bool {
-    if (in_array($field['type'], form_display_only_types(), true)) { return false; }
+    if (in_array($field['type'], form_display_only_types(), true) || form_field_widget_name($field) !== null) { return false; }
     if (empty($field['settings']['inputView']) || !empty($field['settings']['adminOnly'])) { return false; }
     return $field['name'] !== '';
 }

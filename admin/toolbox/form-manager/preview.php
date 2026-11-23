@@ -26,7 +26,7 @@ if (tableExists($pdo, 'data_categories')) {
     $fieldData['categories'] = $pdo->query("SELECT data_name FROM data_categories WHERE data_active = 1 AND data_name <> '' ORDER BY display_order, data_name")->fetchAll(PDO::FETCH_COLUMN);
 }
 
-$renderField = static function (array $field) use ($fieldData): string {
+$renderField = static function (array $field) use ($fieldData, $pdo): string {
     $originalType = (string)$field['field_type'];
     $normalizedType = strtolower((string)preg_replace('/[\s_-]+/', '', $originalType));
     $aliases = [
@@ -42,6 +42,13 @@ $renderField = static function (array $field) use ($fieldData): string {
     ];
     $type = $aliases[$normalizedType] ?? $originalType;
     $label = e($field['field_text']);
+    $fieldText = trim((string)$field['field_text']);
+    if (preg_match('/\[widget=([A-Za-z0-9_-]+)\]/i', $fieldText)) {
+        $renderedWidgets = preg_replace_callback('/\[widget=([A-Za-z0-9_-]+)\]/i', static function (array $match) use ($pdo): string {
+            return render_database_widget($pdo, $match[1]);
+        }, $fieldText);
+        return '<div class="preview-widget">' . $renderedWidgets . '</div>';
+    }
     $placeholder = e($field['field_placeholder']);
     $value = e($field['default_value']);
     $name = e($field['field_name']);

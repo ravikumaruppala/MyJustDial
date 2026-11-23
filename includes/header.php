@@ -32,7 +32,7 @@ $flashMessage = getFlash();
                     </select>
                     <div class="top-search-wrap"><input class="top-search" placeholder="Search Website..." aria-label="Search website"><i class="fa fa-search"></i></div>
                 </div>
-                <div class="topbar-right"><a class="quick-create" href="<?= e($config['base_url']) ?>/admin/toolbox/form-manager/create.php"><i class="fa fa-magic"></i>Quick Create<i class="fa fa-angle-down"></i></a><a class="visit-site" href="<?= e($config['base_url']) ?>/website/index.php" target="_blank" rel="noopener">Visit Website<i class="fa fa-external-link"></i></a>
+                <div class="topbar-right"><a class="quick-create" href="<?= e($config['base_url']) ?>/admin/toolbox/form-manager/create.php"><i class="fa fa-magic"></i>Quick Create<i class="fa fa-angle-down"></i></a><a class="visit-site" href="<?= e($config['base_url']) ?>/admin/visit-website.php" target="_blank" rel="noopener">Visit Website<i class="fa fa-external-link"></i></a>
                     <div class="account-menu"><button class="account-toggle" type="button" data-menu-toggle="account"><i class="fa fa-user-circle-o"></i>My Account<i class="fa fa-angle-down"></i></button>
                         <div class="small-dropdown" data-menu="account"><a href="<?= e($config['base_url']) ?>/admin/logout.php">Log Out</a></div>
                     </div>

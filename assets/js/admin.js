@@ -91,6 +91,7 @@ if (collapseBtn) {
 /* ---------- menus: sidebar groups expand downward on click; account / action dropdowns ---------- */
 document.addEventListener('click', function (event) {
  var toggle = event.target.closest('[data-menu-toggle]');
+ if (toggle && toggle.classList.contains('wm-action-toggle')) return;
  if (toggle) {
   var key = toggle.getAttribute('data-menu-toggle'), menu = document.querySelector('[data-menu="' + key + '"]');
   if (!menu) return;

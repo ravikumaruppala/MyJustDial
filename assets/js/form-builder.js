@@ -34,6 +34,18 @@
   var saving = false;
   var toastTimer = null;
 
+  window.addEventListener('message', function (event) {
+    var data = event.data;
+    if (!data || data.type !== 'mjd-widget-preview-height' || typeof data.height !== 'number' || !isFinite(data.height)) return;
+    var frames = preview.querySelectorAll('iframe.pv-widget-frame');
+    for (var i = 0; i < frames.length; i++) {
+      if (frames[i].contentWindow === event.source) {
+        frames[i].style.height = Math.max(150, Math.ceil(data.height)) + 'px';
+        break;
+      }
+    }
+  });
+
   /* ---------- helpers ---------- */
   function esc(v) {
     return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
@@ -226,10 +238,16 @@
     var it = map[t] || 'text';
     return '<input class="pv-control" type="' + it + '" disabled placeholder="' + ph + '"' + (it === 'file' ? '' : ' value="' + val + '"') + '>';
   }
+  function pvWidget(name) {
+    var widgetUrl = (window.MJD_WIDGET_PREVIEW_URL || '') + '?name=' + encodeURIComponent(name);
+    return '<div class="pv-field pv-html"><iframe class="pv-html-frame pv-widget-frame" title="Widget preview" sandbox="allow-scripts" src="' + esc(widgetUrl) + '" style="width:100%;height:150px;min-height:150px;border:1px solid #dce2e8;border-radius:6px;background:#fff"></iframe></div>';
+  }
   function pvField(f) {
     var s = f.settings || {};
     if (s.inputView === false) return '';
     var t = f.type;
+    var widgetMatch = /^\s*\[widget=([A-Za-z0-9_-]+)\]\s*$/i.exec(String(f.label || ''));
+    if (widgetMatch) return pvWidget(widgetMatch[1]);
     if (t === 'section') return '<div class="pv-section"><h2>' + esc(f.label) + '</h2></div>';
     if (t === 'honeypot' || t === 'hidden') return '';
     if (t === 'submit') return '<div class="pv-field"><button type="button" class="pv-submit" disabled>' + esc(f.label || 'Submit') + '</button></div>';
@@ -239,7 +257,9 @@
       var labelIsTemplate = /^(?:<\?php\s*(?:include|require)(?:_once)?\s*\(?\s*['\"])?[A-Za-z0-9_-]+\.php(?:['\"]\s*\)?\s*;?\s*\?>)?$/i.test(fieldLabel);
       var labelIsWidget = /^\s*\[widget=/i.test(fieldLabel);
       var txt = (labelIsTemplate || labelIsWidget ? fieldLabel : (f.description || fieldLabel)).trim();
-      if (/^\s*\[widget=/i.test(txt)) return '<div class="pv-field"><div class="pv-note">' + esc(txt) + '</div></div>';
+      if (/^\s*\[widget=([A-Za-z0-9_\-]+)\]/i.test(txt)) {
+        return pvWidget(txt.match(/^\s*\[widget=([A-Za-z0-9_\-]+)\]/i)[1]);
+      }
       var phpFile = txt.match(/^(?:<\?php\s*(?:include|require)(?:_once)?\s*\(?\s*['\"])?([A-Za-z0-9_-]+\.php)(?:['\"]\s*\)?\s*;?\s*\?>)?$/i);
       if (phpFile) return '<div class="pv-field pv-html"><iframe class="pv-html-frame pv-php-frame" title="PHP template preview" src="' + esc((window.MJD_PHP_PREVIEW_URL || '') + '?file=' + encodeURIComponent(phpFile[1])) + '" style="width:100%;min-height:520px;border:1px solid #dce2e8;border-radius:6px;background:#fff"></iframe></div>';
       // Render administrator-authored HTML in an isolated preview frame instead of showing source text.
@@ -255,7 +275,7 @@
   function renderPreview() {
     var html = fields.map(pvField).join('');
     preview.innerHTML = html || '<div class="pv-empty"><strong>Your form preview will appear here</strong>Add fields on the left and press Save Changes.</div>';
-    preview.querySelectorAll('.pv-html-frame:not(.pv-php-frame)').forEach(function (frame) {
+    preview.querySelectorAll('.pv-html-frame[data-html]:not(.pv-php-frame)').forEach(function (frame) {
       try {
         var markup = decodeURIComponent(escape(atob(frame.getAttribute('data-html') || '')));
         frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:14px Arial,sans-serif;margin:12px;overflow-wrap:anywhere}img,video,iframe{max-width:100%}</style></head><body>' + markup + '</body></html>';
@@ -285,6 +305,7 @@
       var sel = fresh && fresh.querySelector('[data-p="type"]');
       if (sel) sel.focus();
       setDirty(true);
+      renderPreview();
       return;
     }
     if (p) {
@@ -297,7 +318,7 @@
       }
       if (p === 'name') f.nameTouched = true;
       setDirty(true);
-      if (f.type === 'html' && (p === 'description' || p === 'label')) renderPreview();
+      if (p === 'description' || p === 'label') renderPreview();
       return;
     }
     if (s) {

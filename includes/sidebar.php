@@ -2,12 +2,12 @@
 /* Sidebar: every item with children opens a fly-out beside it on hover and expands downward on click. */
 $base = e($config['base_url']);
 $nav = [
-    ['key' => 'members', 'icon' => 'fa-users', 'label' => 'My Members', 'items' => [['Manage Members', $config['base_url'] . '/admin/my-members.php', 'members'], ['Add New Member', '#'], ['Membership Plans', '#'], ['Smart Lists', '#']]],
+    ['key' => 'members', 'icon' => 'fa-users', 'label' => 'My Members', 'items' => [['Search Members', $config['base_url'] . '/admin/my-members.php', 'members'], ['Member Categories', $config['base_url'] . '/admin/my-members.php?view=categories'], ['Smart Lists & Tags', $config['base_url'] . '/admin/my-members.php?view=smart-lists'], ['Member Images', $config['base_url'] . '/admin/my-members.php?view=images'], ['Import Members', $config['base_url'] . '/admin/my-members.php?view=import'], ['Business Data', $config['base_url'] . '/admin/my-members.php?view=business-data']]],
     ['key' => 'content', 'icon' => 'fa-folder-o', 'label' => 'My Content', 'items' => [['Web Pages', '#'], ['Post Types', '#'], ['Blog Articles', '#'], ['Categories', '#']]],
     ['key' => 'interactions', 'icon' => 'fa-comment-o', 'label' => 'Interactions', 'items' => [['Leads', '#'], ['Inquiries', '#'], ['Reviews', '#'], ['Comments', '#']]],
     ['key' => 'finance', 'icon' => 'fa-bar-chart', 'label' => 'Finance', 'items' => [['Transactions', '#'], ['Invoices', '#'], ['Coupons', '#'], ['Payment Settings', '#']]],
     ['key' => 'emails', 'icon' => 'fa-envelope-o', 'label' => 'Emails', 'items' => [['Email Templates', '#'], ['Newsletters', '#'], ['Email Logs', '#'], ['Email Settings', '#']]],
-    ['key' => 'toolbox', 'icon' => 'fa-wrench', 'label' => 'Toolbox', 'items' => [['Widget Manager', '#'], ['Sidebar Manager', '#'], ['Menu Manager', '#'], ['Form Manager', $config['base_url'] . '/admin/toolbox/form-manager/index.php', 'forms'], ['Sitemap Generator', '#']]],
+    ['key' => 'toolbox', 'icon' => 'fa-wrench', 'label' => 'Toolbox', 'items' => [['Widget Manager', $config['base_url'] . '/admin/toolbox/widget-manager/index.php', 'widgets'], ['Sidebar Manager', '#'], ['Menu Manager', '#'], ['Form Manager', $config['base_url'] . '/admin/toolbox/form-manager/index.php', 'forms'], ['Sitemap Generator', '#']]],
     ['key' => 'settings', 'icon' => 'fa-cog', 'label' => 'Settings', 'items' => [['General Settings', '#'], ['Design & Layout', '#'], ['Domain Settings', '#'], ['Integrations', '#']]],
 ];
 ?>

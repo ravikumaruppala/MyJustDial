@@ -61,3 +61,5 @@ function verifyCsrf(): void {
 require_once __DIR__ . '/form_fields.php';
 require_once __DIR__ . '/../website/includes/forms/form_seed.php';
 ensure_day2_forms($pdo);
+require_once __DIR__ . '/widget_helpers.php';
+ensure_widget_manager_records($pdo);
