@@ -7,7 +7,7 @@
  *   form_table = users_data -> new member account            (columns: first_name, email, password ...)
  *   form_table = leads      -> lead record                   (lead_name, lead_email, lead_message ...)
  *   contact_form            -> form_inquiries                (default inquiry columns + custom users_meta rows)
- *   anything else           -> website_contacts              (NAME, EMAIL, PHONE, COMMENTS ...)
+ *   any other configured table -> matching columns, with unmatched fields preserved in users_meta
  * Each posted value goes into the column that matches its "Database Variable"; values with no matching
  * column are kept in the notes column so nothing the visitor typed is lost.
  */
@@ -18,15 +18,24 @@ function form_allowed_tables(): array { return ['users_data', 'website_contacts'
 /** Decide where a submission goes. */
 function resolve_form_target(array $form): string {
     if (strtolower($form['name']) === 'member_login' || strtolower($form['table']) === 'login') { return 'login'; }
-    // The public Contact Us form always writes to form_inquiries, even if an older
-    // Form Manager record still has website_contacts selected as its destination.
-    if (in_array(strtolower($form['name']), ['contact_form', 'contact_us', 'contact_us_form'], true)) { return 'form_inquiries'; }
-    $table = strtolower($form['table']);
-    if (in_array($table, form_allowed_tables(), true)) { return $table; }
+    // An explicit Form Manager destination wins. The editor initializes it to the
+    // legacy form's real destination, so only a changed selection changes storage.
+    $table = trim((string)$form['table']);
+    if ($table !== '' && preg_match('/^[A-Za-z0-9_]{1,64}$/', $table)) {
+        return in_array(strtolower($table), form_allowed_tables(), true) ? strtolower($table) : $table;
+    }
+    if (in_array(strtolower((string)$form['name']), ['contact_form', 'contact_us', 'contact_us_form', 'member_message_form'], true)) { return 'form_inquiries'; }
     // No table configured: a form with an email + password field is a sign-up form, everything else is a contact.
     $types = array_column($form['fields'], 'type');
     if (in_array('password', $types, true) && in_array('email', $types, true)) { return 'users_data'; }
     return 'website_contacts';
+}
+
+/** True for public forms that create member accounts rather than generic records. */
+function is_member_signup_form(array $form): bool {
+    if (in_array(strtolower((string)($form['name'] ?? '')), ['checkout_free_form', 'checkout_paid_form'], true)) { return true; }
+    $types = array_column($form['fields'] ?? [], 'type');
+    return in_array('email', $types, true) && in_array('password', $types, true);
 }
 
 /** Column metadata of a table: [lower-case name => ['name','data_type','nullable','default','auto']]. */
@@ -55,8 +64,9 @@ function column_fallback(string $dataType) {
 
 /** INSERT one row; unknown columns are skipped, required columns are filled. Returns the new id. */
 function insert_row(PDO $pdo, string $table, array $data): int {
-    if (!in_array($table, form_allowed_tables(), true)) { throw new RuntimeException('Table not allowed.'); }
+    if (!preg_match('/^[A-Za-z0-9_]{1,64}$/', $table)) { throw new RuntimeException('Invalid table name.'); }
     $cols = table_columns($pdo, $table);
+    if (!$cols) { throw new RuntimeException('The selected table does not exist or has no columns.'); }
     $row = [];
     foreach ($data as $col => $val) {
         $key = strtolower($col);
@@ -66,7 +76,12 @@ function insert_row(PDO $pdo, string $table, array $data): int {
         if (array_key_exists($c['name'], $row) || $c['auto'] || $c['nullable'] || $c['default'] !== null) { continue; }
         $row[$c['name']] = column_fallback($c['data_type']);
     }
-    if (!$row) { throw new RuntimeException('Nothing to save.'); }
+    if (!$row) {
+        // A configured destination can intentionally act as the parent record
+        // while every submitted form value is stored in users_meta.
+        $pdo->exec('INSERT INTO `' . $table . '` () VALUES ()');
+        return (int)$pdo->lastInsertId();
+    }
     $names = array_keys($row);
     $sql = 'INSERT INTO `' . $table . '` (`' . implode('`,`', $names) . '`) VALUES (' . implode(',', array_fill(0, count($names), '?')) . ')';
     $pdo->prepare($sql)->execute(array_values($row));
@@ -102,7 +117,7 @@ function map_values_to_columns(PDO $pdo, string $table, array $form, array $valu
     $aliases = field_aliases($table);
     $labels = [];
     foreach ($form['fields'] as $f) { $labels[$f['name']] = trim(strip_tags(form_label_text($f['label']))); }
-    $columns = []; $extra = [];
+    $columns = []; $extra = []; $unmapped = [];
     if ($table === 'website_contacts' && (isset($values['first_name']) || isset($values['last_name']))) {
         $fullName = trim((string)($values['first_name'] ?? '') . ' ' . (string)($values['last_name'] ?? ''));
         if ($fullName !== '') $columns['NAME'] = $fullName;
@@ -118,8 +133,20 @@ function map_values_to_columns(PDO $pdo, string $table, array $form, array $valu
         // sign-up helper fields (email_confirm, password_confirm ...) are not data - skip them
         if ($table === 'users_data' || substr($key, -8) === '_confirm' || $value === '') { continue; }
         $extra[] = ($labels[$name] ?? $name) . ': ' . $value;
+        $unmapped[(string)$name] = (string)$value;
     }
-    return ['columns' => $columns, 'extra' => $extra];
+    return ['columns' => $columns, 'extra' => $extra, 'unmapped' => $unmapped];
+}
+
+/** Keep custom fields that have no matching destination column in users_meta. */
+function save_submission_extra_fields(PDO $pdo, string $table, int $rowId, array $unmapped): void {
+    if ($rowId <= 0 || !$unmapped || !tableExists($pdo, 'users_meta')) return;
+    $insert = $pdo->prepare("INSERT INTO users_meta (`database`,database_id,`key`,`value`,date_added) VALUES (?,?,?,?,?)");
+    $date = date('YmdHis');
+    foreach ($unmapped as $key => $value) {
+        if ($key === '' || $value === '') continue;
+        $insert->execute([$table, $rowId, $key, $value, $date]);
+    }
 }
 
 /** First submitted value whose field has the given type (e.g. the form's email or password field). */
@@ -238,6 +265,77 @@ function save_contact_inquiry(PDO $pdo, array $form, array $values, string $now,
     }
 }
 
+/** Copy a contact submission to the Form Manager's selected destination table. */
+function save_contact_secondary_destination(PDO $pdo, string $target, array $form, array $values, string $now, string $ip, string $referrer, array $ctx, int $inquiryId): int {
+    $safeValues = $values;
+    foreach ($form['fields'] as $field) {
+        if (($field['type'] ?? '') === 'password') unset($safeValues[$field['name']]);
+    }
+    foreach (array_keys($safeValues) as $key) {
+        if (substr((string)$key, -8) === '_confirm') unset($safeValues[$key]);
+    }
+
+    if (strcasecmp($target, 'leads') === 0) {
+        $mapped = map_values_to_columns($pdo, 'leads', $form, $safeValues);
+        $row = $mapped['columns'];
+        if (empty($row['lead_email'])) $row['lead_email'] = value_by_type($form, $safeValues, 'email');
+        $row['formname'] = $form['name'];
+        $row['date_added'] = $now; $row['DATE'] = $now;
+        $row['status'] = 'New'; $row['origin_ip'] = $ip; $row['url_from'] = mb_substr($referrer, 0, 255);
+        $row['token'] = bin2hex(random_bytes(20));
+        $row['lead_notes'] = implode("\n", $mapped['extra']);
+        return insert_row($pdo, 'leads', $row);
+    }
+
+    if (strcasecmp($target, 'website_contacts') === 0) {
+        $mapped = map_values_to_columns($pdo, 'website_contacts', $form, $safeValues);
+        $row = $mapped['columns'];
+        if (empty($row['EMAIL'])) $row['EMAIL'] = value_by_type($form, $safeValues, 'email');
+        $row['CONTACT_TYPE'] = $form['title'] !== '' ? $form['title'] : $form['name'];
+        $row['HTTPR'] = mb_substr($referrer, 0, 1000); $row['PAGE'] = mb_substr($referrer, 0, 255);
+        $row['DATE'] = $now; $row['IP'] = $ip; $row['WEBSITE'] = (string)($_SERVER['HTTP_HOST'] ?? '');
+        $row['TOKEN'] = bin2hex(random_bytes(20)); $row['STATUS'] = 'New';
+        $row['USER_ID'] = (int)($ctx['member_id'] ?? 0); $row['NOTES'] = implode("\n", $mapped['extra']);
+        $rowId = insert_row($pdo, 'website_contacts', $row);
+        save_submission_extra_fields($pdo, 'website_contacts', $rowId, $mapped['unmapped'] ?? []);
+        return $rowId;
+    }
+
+    if (strcasecmp($target, 'users_meta') === 0) {
+        $insert = $pdo->prepare("INSERT INTO users_meta (`database`,database_id,`key`,`value`,date_added) VALUES ('form_inquiries',?,?,?,?)");
+        foreach ($safeValues as $key => $value) {
+            if ($key !== '' && $value !== '') $insert->execute([$inquiryId, (string)$key, (string)$value, $now]);
+        }
+        return $inquiryId;
+    }
+
+    $mapped = map_values_to_columns($pdo, $target, $form, $safeValues);
+    $row = $mapped['columns'];
+    if ($mapped['extra']) {
+        $columns = table_columns($pdo, $target);
+        if (isset($columns['notes'])) $row[$columns['notes']['name']] = implode("\n", $mapped['extra']);
+    }
+    $rowId = insert_row($pdo, $target, $row);
+    save_submission_extra_fields($pdo, $target, $rowId, $mapped['unmapped'] ?? []);
+    return $rowId;
+}
+
+/** Save every contact form to form_inquiries and mirror it to a changed destination. */
+function save_contact_inquiry_submission(PDO $pdo, string $target, array $form, array $values, string $now, string $ip, string $referrer, array $ctx): void {
+    $ownsTransaction = !$pdo->inTransaction();
+    if ($ownsTransaction) $pdo->beginTransaction();
+    try {
+        $inquiryId = save_contact_inquiry($pdo, $form, $values, $now, $ip, $referrer, $ctx);
+        if (strcasecmp($target, 'form_inquiries') !== 0) {
+            save_contact_secondary_destination($pdo, $target, $form, $values, $now, $ip, $referrer, $ctx, $inquiryId);
+        }
+        if ($ownsTransaction) $pdo->commit();
+    } catch (Throwable $e) {
+        if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+        throw $e;
+    }
+}
+
 /**
  * Save a validated submission. Returns:
  *   ['ok' => bool, 'message' => string, 'errors' => [field => message], 'reload' => bool]
@@ -264,10 +362,10 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
                 save_member_meta($pdo,$uid,'member_reset_token',hash('sha256',$raw));
                 save_member_meta($pdo,$uid,'member_reset_expires',(string)(time()+3600));
                 $url=site_url('member-forgot-password.php?token='.$raw);
-                $host=preg_replace('/[^a-z0-9.-]/i','',(string)($_SERVER['HTTP_HOST']??'localhost'));
-                @mail($email,'Reset your member password',"Use this link within one hour:\n".$url."\n\nIf you did not request this, ignore this email.","From: noreply@".($host?:'localhost'));
+                $sent = send_site_email($email,'Reset your member password',"Use this link within one hour:\n".$url."\n\nIf you did not request this, ignore this email.");
+                if (!$sent) { error_log('Password reset email could not be sent; configure config/mail.php with a Gmail address and App Password.'); }
             }
-            return ['ok'=>true,'message'=>'If the account exists and email delivery is configured, a password reset link has been sent.','errors'=>[]];
+            return ['ok'=>true,'message'=>'If an account exists for that address, recovery instructions will be sent by email. If you do not receive them, contact the site administrator.','errors'=>[]];
         }
 
         /* ---------- member password reset ---------- */
@@ -286,7 +384,7 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
         }
 
         /* ---------- member review ---------- */
-        if ($form['name'] === 'member_review_form') {
+        if ($form['name'] === 'member_review_form' && $target === 'users_reviews') {
             $memberId = (int)($ctx['member_id'] ?? 0);
             if ($memberId <= 0 || !tableExists($pdo, 'users_data')) {
                 return ['ok'=>false,'message'=>'The member listing could not be identified. Please reopen the review page.','errors'=>[]];
@@ -294,14 +392,16 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
             $exists = $pdo->prepare('SELECT user_id FROM users_data WHERE user_id=?');
             $exists->execute([$memberId]);
             if (!$exists->fetchColumn()) return ['ok'=>false,'message'=>'This member listing no longer exists.','errors'=>[]];
-            foreach (['rating_overall','rating_service','rating_response','rating_expertise','rating_results'] as $rating) {
+            $planQuery=$pdo->prepare('SELECT subscription_id FROM users_data WHERE user_id=?');$planQuery->execute([$memberId]);
+            if (empty(membership_settings_for($pdo,(int)$planQuery->fetchColumn())['profile_reviews'])) return ['ok'=>false,'message'=>'This membership plan does not accept reviews.','errors'=>[]];
+            foreach (['rating_overall','rating_service','rating_response','rating_expertise','rating_results','rating_communication'] as $rating) {
                 $v=(int)($values[$rating] ?? 0);
                 if ($v<1 || $v>5) return ['ok'=>false,'message'=>'Please enter ratings between 1 and 5.','errors'=>[$rating=>'Choose a rating from 1 to 5.']];
             }
             $stmt=$pdo->prepare("INSERT INTO users_reviews
               (user_id,review_title,review_description,review_worked,service_id,review_name,review_email,review_zip,
                review_status,review_added,review_approved,ip,cookie,httpr,member_id,review_token,review_updated,
-               rating_overall,rating_service,rating_response,rating_expertise,rating_results,spoken_language,gender,
+                rating_overall,rating_service,rating_response,rating_expertise,rating_results,spoken_language,gender,
                rating_language,recommend,review_company,formname,user_consent)
               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
             $stmt->execute([
@@ -309,14 +409,16 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
                 (string)$values['review_name'],(string)$values['review_email'],(string)($values['review_zip']??''),
                 0,$now,'',$ip,'',mb_substr($referrer,0,255),$memberId,bin2hex(random_bytes(20)),'',
                 (int)$values['rating_overall'],(int)$values['rating_service'],(int)$values['rating_response'],
-                (int)$values['rating_expertise'],(int)$values['rating_results'],'',(string)$values['gender'],0,0,'',
+                (int)$values['rating_expertise'],(int)$values['rating_results'],'','', (int)$values['rating_communication'],0,'',
                 $form['name'],''
             ]);
             return ['ok'=>true,'message'=>'Thank you. Your review has been submitted and is awaiting moderation.','errors'=>[]];
         }
 
         /* ---------- authenticated member profile forms ---------- */
-        if (in_array($form['name'], ['member_contact_details_form','profile_photo_handler_form','listing_additional_details_form','about_member_form'], true)) {
+        // This is a fixed member-account action. Form Manager destination edits
+        // must never route profile image changes into a generic form table.
+        if ($form['name'] === 'profile_photo_handler_form' || (in_array($form['name'], ['member_contact_details_form','listing_additional_details_form','about_member_form'], true) && $target === 'users_data')) {
             $userId = (int)($_SESSION['member_id'] ?? 0);
             if ($userId <= 0) return ['ok'=>false,'message'=>'Please log in to update your member profile.','errors'=>[]];
             if ($form['name'] === 'profile_photo_handler_form') {
@@ -356,7 +458,7 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
                     save_member_meta($pdo,$userId,$fieldName,$path);
                     $saved++;
                 }
-                return ['ok'=>true,'message'=>$saved > 0 ? 'Your profile images have been saved.' : 'Your profile photo settings have been updated.','errors'=>[],'redirect'=>site_url('listing-details.php')];
+                return ['ok'=>true,'message'=>$saved > 0 ? 'Your profile images have been saved.' : 'Your profile photo settings have been updated.','errors'=>[],'redirect'=>site_url('profile-photo.php?updated=1')];
             }
             if ($form['name'] === 'member_contact_details_form') {
                 $email = trim((string)($values['email'] ?? ''));
@@ -394,12 +496,30 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
                 foreach (array_keys($updates) as $column) $sets[] = '`'.$column.'`=?';
                 $pdo->prepare('UPDATE users_data SET '.implode(',', $sets).' WHERE user_id=?')->execute(array_merge(array_values($updates),[$userId]));
             }
+            if ($form['name'] === 'listing_additional_details_form' && !empty($ctx['service_selection_present']) && tableExists($pdo, 'rel_services') && tableExists($pdo, 'list_services')) {
+                $professionQuery = $pdo->prepare('SELECT profession_id FROM users_data WHERE user_id=?');
+                $professionQuery->execute([$userId]); $professionId = (int)$professionQuery->fetchColumn();
+                $ids = array_values(array_unique(array_filter(array_map('intval', (array)($ctx['service_ids'] ?? [])), static function ($id) { return $id > 0; })));
+                if ($ids && $professionId > 0) {
+                    $marks = implode(',', array_fill(0, count($ids), '?'));
+                    $validQuery = $pdo->prepare("SELECT service_id FROM list_services WHERE profession_id=? AND service_id IN ($marks)");
+                    $validQuery->execute(array_merge([$professionId], $ids)); $ids = array_map('intval', $validQuery->fetchAll(PDO::FETCH_COLUMN));
+                } else { $ids = []; }
+                $ownsServicesTransaction = !$pdo->inTransaction();
+                if ($ownsServicesTransaction) $pdo->beginTransaction();
+                try {
+                    $pdo->prepare('DELETE FROM rel_services WHERE user_id=?')->execute([$userId]);
+                    $insertService = $pdo->prepare('INSERT INTO rel_services (user_id,service_id,date,avg_price,num_completed,specialty) VALUES (?,?,?,?,?,?)');
+                    foreach ($ids as $serviceId) $insertService->execute([$userId,$serviceId,date('YmdHis'),'0','0',0]);
+                    if ($ownsServicesTransaction) $pdo->commit();
+                } catch (Throwable $e) { if ($ownsServicesTransaction && $pdo->inTransaction()) $pdo->rollBack(); throw $e; }
+            }
             save_member_extra_meta($pdo,$userId,$form,$values);
             return ['ok'=>true,'message'=>'Your member profile has been updated.','errors'=>[]];
         }
 
         /* ---------- new member account ---------- */
-        if ($target === 'users_data') {
+        if (is_member_signup_form($form)) {
             $emailField = field_name_by_type($form, 'email');
             $email = value_by_type($form, $values, 'email');
             $password = value_by_type($form, $values, 'password');
@@ -408,27 +528,68 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
             if ($dup->fetchColumn()) {
                 return ['ok' => false, 'message' => '', 'errors' => [$emailField ?: 'email' => 'An account with this email address already exists. Please log in.']];
             }
-            $mapped = map_values_to_columns($pdo, 'users_data', $form, $values);
-            $row = $mapped['columns'];
-            $row['email'] = $email;
-            if (empty($row['first_name'])) { $row['first_name'] = ucfirst((string)strstr($email, '@', true)) ?: 'Member'; }
-            if (!isset($row['last_name'])) { $row['last_name'] = ''; }
-            $row['password']        = password_hash($password, PASSWORD_BCRYPT);
-            $row['active']          = (int)$site['member_active'];
-            // Plan chosen on membership-plans.php (falls back to the free plan). Payment is not connected.
-            $row['subscription_id'] = (int)($ctx['plan_id'] ?? 0) > 0 ? (int)$ctx['plan_id'] : (int)$site['free_plan_id'];
-            $row['token']           = md5(uniqid('', true));
-            $row['signup_date']     = $now;
-            $row['last_login']      = '';
-            $id = insert_row($pdo, 'users_data', $row);
-            save_member_extra_meta($pdo, $id, $form, $values);
-            // public profile address, e.g. "jane-doe-12"
-            $pdo->prepare('UPDATE users_data SET filename = ? WHERE user_id = ?')->execute([slugify($row['first_name'] . ' ' . $row['last_name']) . '-' . $id, $id]);
+            $ownsTransaction = !$pdo->inTransaction();
+            if ($ownsTransaction) $pdo->beginTransaction();
+            try {
+                // Every signup creates the canonical account used by member login.
+                $mapped = map_values_to_columns($pdo, 'users_data', $form, $values);
+                $row = $mapped['columns'];
+                $row['email'] = $email;
+                if (empty($row['first_name'])) { $row['first_name'] = ucfirst((string)strstr($email, '@', true)) ?: 'Member'; }
+                if (!isset($row['last_name'])) { $row['last_name'] = ''; }
+                $row['password']        = !empty($ctx['password_hash']) ? (string)$ctx['password_hash'] : password_hash($password, PASSWORD_BCRYPT);
+                $row['active']          = (int)($ctx['signup_status'] ?? $site['member_active']);
+                // Plan chosen on membership-plans.php (falls back to the free plan). Payment is not connected.
+                $row['subscription_id'] = (int)($ctx['plan_id'] ?? 0) > 0 ? (int)$ctx['plan_id'] : (int)$site['free_plan_id'];
+                $row['token']           = md5(uniqid('', true));
+                $row['signup_date']     = $now;
+                $row['last_login']      = '';
+                $id = insert_row($pdo, 'users_data', $row);
+                save_member_extra_meta($pdo, $id, $form, $values);
+                $pdo->prepare('UPDATE users_data SET filename = ? WHERE user_id = ?')->execute([slugify($row['first_name'] . ' ' . $row['last_name']) . '-' . $id, $id]);
+
+                // A signup destination may be changed in Form Manager. Keep the
+                // canonical member row above, and also store the safe submitted
+                // fields in the selected destination when it differs from users_data.
+                if (strcasecmp($target, 'users_data') !== 0) {
+                    $safeValues = $values;
+                    foreach ($form['fields'] as $field) {
+                        if (($field['type'] ?? '') === 'password') unset($safeValues[$field['name']]);
+                    }
+                    foreach (array_keys($safeValues) as $key) {
+                        if (substr((string)$key, -8) === '_confirm') unset($safeValues[$key]);
+                    }
+                    if (strcasecmp($target, 'users_meta') === 0) {
+                        foreach ($safeValues as $key => $value) {
+                            if ($key !== '' && $value !== '') save_member_meta($pdo, $id, (string)$key, (string)$value);
+                        }
+                    } else {
+                        $secondary = map_values_to_columns($pdo, $target, $form, $safeValues);
+                        $secondaryRow = $secondary['columns'];
+                        if ($secondary['extra']) {
+                            $targetColumns = table_columns($pdo, $target);
+                            if (isset($targetColumns['notes'])) $secondaryRow[$targetColumns['notes']['name']] = implode("\n", $secondary['extra']);
+                        }
+                        $secondaryId = insert_row($pdo, $target, $secondaryRow);
+                        save_submission_extra_fields($pdo, $target, $secondaryId, $secondary['unmapped'] ?? []);
+                    }
+                }
+                if ($ownsTransaction) $pdo->commit();
+            } catch (Throwable $e) {
+                if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
             session_regenerate_id(true);
             $_SESSION['member_id'] = $id;
             $_SESSION['member_name'] = member_name($row);
             $planText = !empty($ctx['plan_name']) ? ' on the ' . $ctx['plan_name'] . ' plan' : '';
-            return ['ok' => true, 'message' => 'Your account has been created' . $planText . '.', 'errors' => [], 'redirect' => site_url('member-dashboard.php')];
+            return ['ok' => true, 'message' => 'Your account has been created' . $planText . '.', 'errors' => [], 'redirect' => membership_redirect_url((string)($ctx['signup_redirect'] ?? '/account/home'))];
+        }
+
+        $isContactForm = in_array(strtolower((string)$form['name']), ['contact_form','contact_us','contact_us_form','member_message_form'], true);
+        if ($isContactForm) {
+            save_contact_inquiry_submission($pdo, $target, $form, $values, $now, $ip, $referrer, $ctx);
+            return ['ok' => true, 'message' => 'Thank you! Your message has been sent. We will get back to you soon.', 'errors' => []];
         }
 
         /* ---------- leads ---------- */
@@ -452,6 +613,27 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
         }
 
         /* ---------- website_contacts (other general forms) ---------- */
+        if ($target !== 'website_contacts') {
+            $mapped = map_values_to_columns($pdo, $target, $form, $values);
+            $row = $mapped['columns'];
+            if ($mapped['extra']) {
+                $targetColumns = table_columns($pdo, $target);
+                if (isset($targetColumns['notes'])) { $row[$targetColumns['notes']['name']] = implode("\n", $mapped['extra']); }
+            }
+            $ownsTransaction = !$pdo->inTransaction();
+            if ($ownsTransaction) $pdo->beginTransaction();
+            try {
+                $rowId = insert_row($pdo, $target, $row);
+                save_submission_extra_fields($pdo, $target, $rowId, $mapped['unmapped'] ?? []);
+                if ($ownsTransaction) $pdo->commit();
+            } catch (Throwable $e) {
+                if ($ownsTransaction && $pdo->inTransaction()) $pdo->rollBack();
+                throw $e;
+            }
+            return ['ok' => true, 'message' => 'Thank you! Your submission has been received.', 'errors' => []];
+        }
+
+        /* ---------- website_contacts (other general forms) ---------- */
         $mapped = map_values_to_columns($pdo, 'website_contacts', $form, $values);
         $row = $mapped['columns'];
         if (empty($row['EMAIL'])) { $row['EMAIL'] = value_by_type($form, $values, 'email'); }
@@ -465,7 +647,8 @@ function save_submission(PDO $pdo, array $form, array $values, array $ctx = []):
         $row['STATUS']  = 'New';
         $row['USER_ID'] = (int)($ctx['member_id'] ?? 0);   // set when the visitor used "Send Message" on a member
         $row['NOTES']   = implode("\n", $mapped['extra']);
-        insert_row($pdo, 'website_contacts', $row);
+        $contactId = insert_row($pdo, 'website_contacts', $row);
+        save_submission_extra_fields($pdo, 'website_contacts', $contactId, $mapped['unmapped'] ?? []);
         $isNewsletter = stripos($form['name'], 'newsletter') !== false;
         return ['ok' => true, 'message' => $isNewsletter ? 'Thank you for subscribing!' : 'Thank you! Your message has been sent. We will get back to you soon.', 'errors' => []];
     } catch (Throwable $exception) {
@@ -488,7 +671,7 @@ function login_member(PDO $pdo, array $form, array $values, array $ctx = []): ar
         return ['ok' => false, 'message' => 'Too many failed attempts. Please try again in a few minutes.', 'errors' => []];
     }
 
-    $stmt = $pdo->prepare('SELECT user_id, first_name, last_name, password, active FROM users_data WHERE email = ?');
+    $stmt = $pdo->prepare('SELECT user_id, first_name, last_name, password, active, subscription_id FROM users_data WHERE email = ?');
     $stmt->execute([$email]);
     foreach ($stmt->fetchAll() as $user) {
         $stored = (string)$user['password'];
@@ -503,7 +686,8 @@ function login_member(PDO $pdo, array $form, array $values, array $ctx = []): ar
         $_SESSION['member_id'] = (int)$user['user_id'];
         $_SESSION['member_name'] = member_name($user);
         $pdo->prepare('UPDATE users_data SET last_login = ? WHERE user_id = ?')->execute([date('YmdHis'), $user['user_id']]);
-        return ['ok' => true, 'message' => 'Welcome back, ' . $_SESSION['member_name'] . '!', 'errors' => [], 'redirect' => site_url('member-dashboard.php')];
+        $planSettings=membership_settings_for($pdo,(int)$user['subscription_id']);
+        return ['ok' => true, 'message' => 'Welcome back, ' . $_SESSION['member_name'] . '!', 'errors' => [], 'redirect' => membership_redirect_url((string)($planSettings['login_redirect'] ?? '/account/home'))];
     }
     $fails['count']++;
     $_SESSION['login_fails'] = $fails;

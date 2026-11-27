@@ -28,13 +28,17 @@ if(($_POST['customize_default']??'')==='1'){
         flash('danger',$message);redirect('/admin/toolbox/widget-manager/index.php');
     }
 
-    $base=strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/','_',$name),'_'));
-    if($base==='')$base='custom_widget';
+    $base=widget_shortcode_token($name);
+    if($base===''){
+        $message='Enter a widget name that can be used in a shortcode.';
+        if($wantsJson){http_response_code(422);header('Content-Type: application/json');echo json_encode(['ok'=>false,'message'=>$message]);exit;}
+        flash('danger',$message);redirect('/admin/toolbox/widget-manager/index.php');
+    }
     $baseName=$name;$suffix=1;
     $check=$pdo->prepare("SELECT COUNT(*) FROM data_widgets w WHERE (w.widget_name=? OR w.short_code=?) AND COALESCE((SELECT `value` FROM users_meta WHERE `database`='data_widgets' AND database_id=w.widget_id AND `key`=? ORDER BY meta_id DESC LIMIT 1),'custom')<>'default'");
     do{
         $name=$suffix===1?$baseName:$baseName.' ('.$suffix.')';
-        $variable=$base.'_custom'.($suffix===1?'':'_'.$suffix);
+        $variable=widget_shortcode_token($name);
         $shortCode='[widget='.$variable.']';
         $check->execute([$name,$shortCode]);
         if(!(int)$check->fetchColumn())break;
@@ -65,8 +69,13 @@ if(!$widget||$widget['manager_kind']==='default'){
     flash('danger','Widget not found.');redirect('/admin/toolbox/widget-manager/index.php');
 }
 
-$variable=strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/','_',$name),'_'));
-$shortCode=$variable!==''?'[widget='.$variable.']':(string)$widget['short_code'];
+$variable=widget_shortcode_token($name);
+if($variable===''){
+    $message='Enter a widget name that can be used in a shortcode.';
+    if($wantsJson){http_response_code(422);header('Content-Type: application/json');echo json_encode(['ok'=>false,'message'=>$message]);exit;}
+    flash('danger',$message);redirect('/admin/toolbox/widget-manager/edit.php?id='.$id);
+}
+$shortCode='[widget='.$variable.']';
 $collision=$pdo->prepare("SELECT w.widget_id FROM data_widgets w WHERE (w.widget_name=? OR w.short_code=?) AND w.widget_id<>? AND COALESCE((SELECT `value` FROM users_meta WHERE `database`='data_widgets' AND database_id=w.widget_id AND `key`=? ORDER BY meta_id DESC LIMIT 1),'custom')<>'default' LIMIT 1");
 $collision->execute([$name,$shortCode,$id,WIDGET_MANAGER_KIND_META]);
 if($collision->fetchColumn()){
@@ -77,6 +86,7 @@ if($collision->fetchColumn()){
 
 try{
     $pdo->beginTransaction();
+    if((string)$widget['short_code']!==$shortCode)add_widget_shortcode_alias($pdo,$id,(string)$widget['short_code']);
     update_data_widget($pdo,$id,$name,$shortCode,$type,$html,$css,$javascript);
     save_widget_revision($pdo,$id,$html,$css,$javascript);
     $pdo->commit();

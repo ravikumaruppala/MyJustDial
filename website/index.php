@@ -32,7 +32,7 @@ render_header(['title' => '', 'active' => 'home']);
                 <label for="subSelect">Specializing in:</label>
                 <select class="control" name="sub" id="subSelect">
                     <option value="">Select Sub-Category</option>
-                    <?php foreach ($categories['services'] as $s): ?>
+                    <?php foreach ($categories['services'] as $s): if ((int)$s['master_id'] !== 0) continue; ?>
                         <option value="<?= (int)$s['service_id'] ?>" data-profession="<?= (int)$s['profession_id'] ?>"><?= e($s['name']) ?></option>
                     <?php endforeach; ?>
                 </select>

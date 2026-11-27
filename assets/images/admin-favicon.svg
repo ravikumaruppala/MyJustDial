@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="Admin dashboard">
+  <rect width="64" height="64" rx="15" fill="#17324f"/>
+  <rect x="11" y="13" width="42" height="38" rx="5" fill="#f5f9fc"/>
+  <path d="M11 19a6 6 0 0 1 6-6h30a6 6 0 0 1 6 6v3H11z" fill="#23b7c8"/>
+  <circle cx="17" cy="17" r="1.5" fill="#17324f"/>
+  <circle cx="22" cy="17" r="1.5" fill="#17324f"/>
+  <rect x="17" y="28" width="8" height="16" rx="2" fill="#23b7c8"/>
+  <rect x="28" y="34" width="8" height="10" rx="2" fill="#3979c5"/>
+  <rect x="39" y="25" width="8" height="19" rx="2" fill="#17324f"/>
+</svg>

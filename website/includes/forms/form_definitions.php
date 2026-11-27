@@ -32,6 +32,7 @@ function virtual_forms(): array {
                 virtual_field('email', 'Email Address', 'inquiry_email', true, ['placeholder' => 'you@example.com']),
                 virtual_field('tel', 'Phone Number', 'phone', false, ['placeholder' => 'Optional']),
                 virtual_field('textarea', 'Message', 'comments', true, ['placeholder' => 'How can we help?']),
+                virtual_field('captcha', 'Security Check', 'captcha'),
                 virtual_field('submit', 'Send Message', 'savebutton'),
             ],
         ],
@@ -92,9 +93,20 @@ function get_form(PDO $pdo, string $name): ?array {
         $row = $stmt->fetch();
         if ($row) {
             if (form_is_disabled($pdo, (int)$row['form_id'])) { return null; }
+            // Form Manager stores the advanced destination in both forms.form_table
+            // and form_settings metadata. Honor the saved setting as a fallback for
+            // older forms whose legacy column was not updated by an earlier editor.
+            $target = trim((string)$row['form_table']);
+            if (tableExists($pdo, 'users_meta')) {
+                $settingsQuery = $pdo->prepare("SELECT value FROM users_meta WHERE `database`='forms' AND database_id=? AND `key`='form_settings' ORDER BY meta_id DESC LIMIT 1");
+                $settingsQuery->execute([(int)$row['form_id']]);
+                $settings = json_decode((string)($settingsQuery->fetchColumn() ?: ''), true);
+                $savedTarget = is_array($settings) ? trim((string)($settings['databaseTable'] ?? '')) : '';
+                if ($savedTarget !== '' && tableExists($pdo, $savedTarget)) { $target = $savedTarget; }
+            }
             return [
                 'name' => $row['form_name'], 'title' => (string)$row['form_title'], 'desc' => (string)$row['form_desc'],
-                'table' => (string)$row['form_table'], 'virtual' => false,
+                'table' => $target, 'virtual' => false,
                 'fields' => expand_widget_fields(loadBuilderFields($pdo, $row['form_name'])),   // shared with the admin builder
             ];
         }
@@ -114,7 +126,7 @@ function form_display_only_types(): array {
 }
 
 function form_field_widget_name(array $field): ?string {
-    if (preg_match('/^\s*\[widget=([A-Za-z0-9_-]+)\]\s*$/i', (string)($field['label'] ?? ''), $matches)) {
+    if (preg_match('/^\s*\[widget=([^\]\r\n]+)\]\s*$/i', (string)($field['label'] ?? ''), $matches)) {
         return $matches[1];
     }
     return null;

@@ -27,19 +27,17 @@ return [
     'member_active'    => 2,    // users_data.active value that means "active account"
     'free_plan_id'     => 1,    // subscription_types.subscription_id given to new sign-ups
 
-    // Membership plans shown on membership-plans.php. 'subscription_id' is the users_data.subscription_id
-    // a new member receives when choosing the plan (1-3 are "Membership Plan 1-3" in subscription_types).
-    // Use {site} in a description to print the website name. Payment is not connected: choosing a plan
-    // only records it on the new account.
+    // Membership plans shown on membership-plans.php. The admin plan manager overrides these defaults
+    // from subscription_types and membership_plan_settings when configured.
     'plans' => [
-        'premium' => [
-            'name' => 'Premium', 'monthly' => 99, 'yearly' => 999, 'subscription_id' => 3,
+        'gold' => [
+            'name' => 'Gold', 'monthly' => 99, 'yearly' => 999, 'subscription_id' => 3,
             'description' => 'A premium membership designed for dentists and dental clinics that want maximum visibility and more opportunities to connect with patients.',
             'features' => ['Professional Dentist Profile', 'Clinic/Hospital Information', 'Contact Information', 'Dental Services Listing', 'Basic Profile Visibility',
                            'Location & Address', 'Phone & Email Display', 'Patient Inquiry Requests', 'Appear in Dentist Search'],
         ],
-        'standard' => [
-            'name' => 'Standard', 'monthly' => 79, 'yearly' => 899, 'subscription_id' => 2,
+        'silver' => [
+            'name' => 'Silver', 'monthly' => 79, 'yearly' => 899, 'subscription_id' => 2,
             'description' => 'A standard membership designed for dentists and dental clinics that want professional visibility and reliable opportunities to connect with patients.',
             'features' => ['Everything in Basic Dentist', 'Enhanced Dentist Profile', 'Featured Profile Visibility', 'Multiple Dental Services', 'Clinic Photos & Logo',
                            'Website Link', 'Priority Search Placement', 'Patient Lead Opportunities', 'Appointment Inquiry Support', 'Professional Profile Badge'],

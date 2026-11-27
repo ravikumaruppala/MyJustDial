@@ -2,10 +2,10 @@
 /* Sidebar: every item with children opens a fly-out beside it on hover and expands downward on click. */
 $base = e($config['base_url']);
 $nav = [
-    ['key' => 'members', 'icon' => 'fa-users', 'label' => 'My Members', 'items' => [['Search Members', $config['base_url'] . '/admin/my-members.php', 'members'], ['Member Categories', $config['base_url'] . '/admin/my-members.php?view=categories'], ['Smart Lists & Tags', $config['base_url'] . '/admin/my-members.php?view=smart-lists'], ['Member Images', $config['base_url'] . '/admin/my-members.php?view=images'], ['Import Members', $config['base_url'] . '/admin/my-members.php?view=import'], ['Business Data', $config['base_url'] . '/admin/my-members.php?view=business-data']]],
+    ['key' => 'members', 'icon' => 'fa-users', 'label' => 'My Members', 'items' => [['Search Members', $config['base_url'] . '/admin/my-members.php', 'members'], ['Member Categories', $config['base_url'] . '/admin/member-categories.php', 'categories'], ['Smart Lists & Tags', $config['base_url'] . '/admin/my-members.php?view=smart-lists'], ['Member Images', $config['base_url'] . '/admin/my-members.php?view=images'], ['Import Members', $config['base_url'] . '/admin/my-members.php?view=import'], ['Business Data', $config['base_url'] . '/admin/my-members.php?view=business-data']]],
     ['key' => 'content', 'icon' => 'fa-folder-o', 'label' => 'My Content', 'items' => [['Web Pages', '#'], ['Post Types', '#'], ['Blog Articles', '#'], ['Categories', '#']]],
     ['key' => 'interactions', 'icon' => 'fa-comment-o', 'label' => 'Interactions', 'items' => [['Leads', '#'], ['Inquiries', '#'], ['Reviews', '#'], ['Comments', '#']]],
-    ['key' => 'finance', 'icon' => 'fa-bar-chart', 'label' => 'Finance', 'items' => [['Transactions', '#'], ['Invoices', '#'], ['Coupons', '#'], ['Payment Settings', '#']]],
+    ['key' => 'finance', 'icon' => 'fa-bar-chart', 'label' => 'Finance', 'items' => [['Membership Plans', $config['base_url'] . '/admin/membership-plans.php', 'membership-plans'], ['Transaction History', '#'], ['Search Subscriptions', '#'], ['Coupon Codes', '#'], ['Payment Settings', '#'], ['Manage Offers', '#']]],
     ['key' => 'emails', 'icon' => 'fa-envelope-o', 'label' => 'Emails', 'items' => [['Email Templates', '#'], ['Newsletters', '#'], ['Email Logs', '#'], ['Email Settings', '#']]],
     ['key' => 'toolbox', 'icon' => 'fa-wrench', 'label' => 'Toolbox', 'items' => [['Widget Manager', $config['base_url'] . '/admin/toolbox/widget-manager/index.php', 'widgets'], ['Sidebar Manager', '#'], ['Menu Manager', '#'], ['Form Manager', $config['base_url'] . '/admin/toolbox/form-manager/index.php', 'forms'], ['Sitemap Generator', '#']]],
     ['key' => 'settings', 'icon' => 'fa-cog', 'label' => 'Settings', 'items' => [['General Settings', '#'], ['Design & Layout', '#'], ['Domain Settings', '#'], ['Integrations', '#']]],
@@ -22,6 +22,6 @@ $nav = [
 <div class="sub-nav <?= $isCurrent ? 'is-open' : '' ?>" data-menu="<?= e($group['key']) ?>"><?php foreach ($group['items'] as $item): ?><a class="<?= (($item[2] ?? '') === $activeMenu) ? 'active' : '' ?>" href="<?= e($item[1]) ?>"><?= e($item[0]) ?></a><?php endforeach; ?></div>
 </div>
 <?php endforeach; ?>
-<a href="#" data-label="Developer Hub"><span class="nav-icon"><i class="fa fa-th-large"></i></span><span class="nav-label">Developer Hub</span></a>
+<a class="<?= $activeMenu==='developer-hub'?'active':'' ?>" href="<?= $base ?>/admin/developer-hub.php" data-label="Developer Hub"><span class="nav-icon"><i class="fa fa-th-large"></i></span><span class="nav-label">Developer Hub</span></a>
 <button class="collapse-sidebar" id="collapseSidebar" type="button" data-label="Expand" aria-label="Collapse sidebar"><span class="nav-icon"><i class="fa fa-columns"></i></span><span class="nav-label">Collapse</span></button>
 </nav></aside>

@@ -38,7 +38,7 @@ $defaultCount=(int)$pdo->query("SELECT COUNT(*) FROM (SELECT widget_id FROM data
 $defaultPages=max(1,(int)ceil($defaultCount/$defaultPerPage));$defaultPage=max(1,min((int)($_GET['default_page']??1),$defaultPages));
 $defaultsStmt=$pdo->prepare("SELECT widget_id AS widget_name,MIN(rel_id) AS relation_id FROM data_widgets_rel WHERE widget_id IS NOT NULL AND widget_id<>'' GROUP BY widget_id ORDER BY widget_id LIMIT ".$defaultPerPage." OFFSET ".(($defaultPage-1)*$defaultPerPage));$defaultsStmt->execute();$defaults=$defaultsStmt->fetchAll();
 foreach($defaults as &$default){
-    $variable=strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/','_',(string)$default['widget_name']),'_'));
+    $variable=widget_shortcode_token((string)$default['widget_name']);
     $default['short_code']='[widget='.$variable.']';
 }
 unset($default);
@@ -54,6 +54,7 @@ $extraHead='<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/
 require __DIR__ . '/../../../includes/header.php';
 ?>
 <div class="wm-page">
+  <div class="wm-callout" role="note"><span class="wm-info-icon" aria-hidden="true">i</span><strong>Customizing widgets affects your website. Disable widgets to troubleshoot issues.</strong></div>
   <div class="wm-heading"><div><h1>Widget Manager</h1><p>Customize the default widgets for your website users, or create your own.</p></div><button type="button" class="wm-new" id="wmNewWidget">+ New Widget</button></div>
   <form class="wm-toolbar" id="wmFilterForm" method="get">
     <input type="hidden" name="sort" value="<?=e($sort)?>"><input type="hidden" name="direction" value="<?=e($direction)?>"><input type="hidden" name="custom_per_page" value="<?=$customPerPage?>"><input type="hidden" name="default_per_page" value="<?=$defaultPerPage?>">
@@ -176,12 +177,13 @@ require __DIR__ . '/../../../includes/header.php';
   <section class="wm-create-modal" role="dialog" aria-modal="true" aria-labelledby="wmCreateTitle">
     <div class="wm-create-head"><h2 id="wmCreateTitle">New Widget</h2><div><button type="button" id="wmCreateCancel">Cancel</button><button type="submit" form="wmCreateForm" id="wmCreateSave">Save</button></div></div>
     <form id="wmCreateForm" method="post" action="<?=e($config['base_url'])?>/admin/toolbox/widget-manager/create.php">
-      <input type="hidden" name="csrf_token" value="<?=e(csrfToken())?>"><input type="hidden" name="widget_type" value="Custom Widget">
+      <input type="hidden" name="csrf_token" value="<?=e(csrfToken())?>">
       <label for="wmCreateName">Widget Name <span>*</span></label><input id="wmCreateName" name="widget_name" required placeholder="Enter widget name">
       <div class="wm-preview-tabs wm-create-tabs"><button type="button" class="active" data-create-tab="html">HTML</button><button type="button" data-create-tab="css">CSS</button><button type="button" data-create-tab="javascript">Javascript</button></div>
-      <p class="wm-edit-note" id="wmCreateNote">The HTML box supports HTML, CSS, Javascript and PHP. PHP functions cannot be created in the widget editor.</p>
+      <p class="wm-edit-note" id="wmCreateNote">The HTML box supports: HTML, CSS, Javascript and PHP. NOTE: you can not create php functions in the widget editor</p>
       <input type="hidden" name="html_code" id="wmCreateHtml"><input type="hidden" name="css_code" id="wmCreateCss"><input type="hidden" name="js_code" id="wmCreateJavascript">
-      <div class="wm-code-shell wm-create-code-shell" id="wmCreateCodeShell"><div class="wm-editor-toolbar" role="toolbar" aria-label="Code editor options"><button type="button" id="wmCreateUndo" aria-label="Undo" title="Undo"><i class="fa fa-undo" aria-hidden="true"></i></button><button type="button" id="wmCreateRedo" aria-label="Redo" title="Redo"><i class="fa fa-repeat" aria-hidden="true"></i></button><button type="button" id="wmCreateTheme" aria-label="Switch to dark mode" title="Switch to dark mode"><i class="fa fa-moon-o" aria-hidden="true"></i></button><button type="button" id="wmCreateCopy" aria-label="Copy current code" title="Copy current code"><i class="fa fa-clipboard" aria-hidden="true"></i></button><button type="button" id="wmCreateFullscreen" aria-label="Enter fullscreen" title="Enter fullscreen"><i class="fa fa-expand" aria-hidden="true"></i></button></div><textarea id="wmCreateEditor" wrap="soft" spellcheck="false" aria-label="New widget code"></textarea></div>
+      <div class="wm-code-shell wm-create-code-shell" id="wmCreateCodeShell"><div class="wm-editor-toolbar" role="toolbar" aria-label="Code editor options"><button type="button" id="wmCreateFind" aria-label="Find in code" title="Find in code"><i class="fa fa-search" aria-hidden="true"></i></button><button type="button" id="wmCreateUndo" aria-label="Undo" title="Undo"><i class="fa fa-undo" aria-hidden="true"></i></button><button type="button" id="wmCreateRedo" aria-label="Redo" title="Redo"><i class="fa fa-repeat" aria-hidden="true"></i></button><button type="button" id="wmCreateTheme" aria-label="Switch to dark mode" title="Switch to dark mode"><i class="fa fa-moon-o" aria-hidden="true"></i></button><button type="button" id="wmCreateCopy" aria-label="Copy current code" title="Copy current code"><i class="fa fa-clipboard" aria-hidden="true"></i></button></div><textarea id="wmCreateEditor" wrap="soft" spellcheck="false" aria-label="New widget code"></textarea></div>
+      <div class="wm-type-row wm-create-type-row"><label for="wmCreateType">Type of widget (optional)</label><select id="wmCreateType" name="widget_type"><option value="Widget (Default)" selected>Widget (Default)</option><option value="Advertisement / Banner">Advertisement / Banner</option></select></div>
     </form>
   </section>
 </div>

@@ -4,6 +4,27 @@ const WIDGET_MANAGER_KIND_META = 'mjd_widget_manager_kind';
 const WIDGET_MANAGER_STATUS_META = 'mjd_widget_manager_status';
 const WIDGET_MANAGER_REVISION_META = 'mjd_widget_manager_revision';
 const WIDGET_MANAGER_CREATED_META = 'mjd_widget_manager_created_at';
+const WIDGET_MANAGER_SHORTCODE_ALIAS_META = 'mjd_widget_manager_shortcode_alias';
+
+function widget_shortcode_token(string $name): string
+{
+    $name = trim($name);
+    return preg_match('/[\[\]\r\n]/', $name) ? '' : $name;
+}
+
+function add_widget_shortcode_alias(PDO $pdo, int $widgetId, string $shortCode): void
+{
+    if ($shortCode === '') {
+        return;
+    }
+
+    $aliasExists = $pdo->prepare("SELECT COUNT(*) FROM users_meta WHERE `database`='data_widgets' AND database_id=? AND `key`=? AND `value`=?");
+    $aliasExists->execute([$widgetId, WIDGET_MANAGER_SHORTCODE_ALIAS_META, $shortCode]);
+    if ((int)$aliasExists->fetchColumn() === 0) {
+        $pdo->prepare("INSERT INTO users_meta (`database`,database_id,`key`,`value`,date_added) VALUES ('data_widgets',?,?,?,?)")
+            ->execute([$widgetId, WIDGET_MANAGER_SHORTCODE_ALIAS_META, $shortCode, date('Y-m-d H:i:s')]);
+    }
+}
 
 function widget_manager_meta(PDO $pdo, int $widgetId, string $key): ?string
 {
@@ -92,8 +113,8 @@ function find_data_widget(PDO $pdo, int $widgetId): ?array
 
 function ensure_widget_manager_record(PDO $pdo, string $name, string $shortCode, string $type, string $html, string $css, string $javascript, string $kind): void
 {
-    $stmt = $pdo->prepare('SELECT widget_id FROM data_widgets WHERE short_code=? ORDER BY widget_id LIMIT 1');
-    $stmt->execute([$shortCode]);
+    $stmt = $pdo->prepare('SELECT widget_id FROM data_widgets WHERE short_code=? OR widget_name=? ORDER BY CASE WHEN short_code=? THEN 0 ELSE 1 END,widget_id LIMIT 1');
+    $stmt->execute([$shortCode, $name, $shortCode]);
     $widgetId = $stmt->fetchColumn();
     if ($widgetId === false) {
         insert_data_widget($pdo, $name, $shortCode, $type, $html, $css, $javascript, $kind);
@@ -128,18 +149,18 @@ function ensure_widget_manager_records(PDO $pdo): void
     $dHtml = '<div class="mjd-formfields-d">[widget=formfieldsa][widget=formfieldsb][widget=formfieldsc]<div class="mjd-form-field mjd-formfields-d-company" hidden><label>Company<input type="text" name="company"></label></div><div class="mjd-form-field mjd-formfields-d-details" hidden><label>Additional Details<textarea name="additional_details"></textarea></label></div></div>';
     $dJs = ensure_widget_javascript_tags('document.querySelectorAll(".mjd-formfields-d").forEach(function(root){var select=root.querySelector(".mjd-service-type"),company=root.querySelector(".mjd-formfields-d-company"),details=root.querySelector(".mjd-formfields-d-details");if(!select||!company||!details)return;function update(){var show=select.value==="other";company.hidden=!show;details.hidden=!show;company.querySelector("input").required=show;details.querySelector("textarea").required=show;}select.addEventListener("change",update);update();});');
     $customWidgets = [
-        ['Hello World', 'hello_world', 'Widget (Default)', '<div class="mjd-hello"><h2>Hello World</h2><p>This widget is stored in the database.</p></div>', '', ''],
-        ['To-Do List', 'todo_list', 'Widget (Default)', $todoHtml, $todoCss, $todoJs],
-        ['formfieldsA', 'formfieldsa', 'Widget (Default)', $fieldAHtml, $formFieldCss, ''],
-        ['formfieldsB', 'formfieldsb', 'Widget (Default)', $fieldBHtml, $formFieldCss, ''],
-        ['formfieldsC', 'formfieldsc', 'Widget (Default)', $fieldCHtml, $formFieldCss, ''],
-        ['formfieldsD', 'formfieldsd', 'Widget (Default)', $dHtml, $formFieldCss, $dJs],
-        ['formfieldE', 'formfielde', 'Widget (Default)', $fieldEHtml, '', $fieldEJs],
-        ['formfieldF', 'formfieldf', 'Widget (Default)', $fieldFHtml, $formFieldCss, ''],
-        ['formfieldsG', 'formfieldsg', 'Widget (Default)', $fieldGHtml, $formFieldCss, ''],
+        ['Hello World', 'Widget (Default)', '<div class="mjd-hello"><h2>Hello World</h2><p>This widget is stored in the database.</p></div>', '', ''],
+        ['To-Do List', 'Widget (Default)', $todoHtml, $todoCss, $todoJs],
+        ['formfieldsA', 'Widget (Default)', $fieldAHtml, $formFieldCss, ''],
+        ['formfieldsB', 'Widget (Default)', $fieldBHtml, $formFieldCss, ''],
+        ['formfieldsC', 'Widget (Default)', $fieldCHtml, $formFieldCss, ''],
+        ['formfieldsD', 'Widget (Default)', $dHtml, $formFieldCss, $dJs],
+        ['formfieldE', 'Widget (Default)', $fieldEHtml, '', $fieldEJs],
+        ['formfieldF', 'Widget (Default)', $fieldFHtml, $formFieldCss, ''],
+        ['formfieldsG', 'Widget (Default)', $fieldGHtml, $formFieldCss, ''],
     ];
-    foreach ($customWidgets as [$name, $variable, $type, $html, $css, $javascript]) {
-        ensure_widget_manager_record($pdo, $name, '[widget=' . $variable . ']', $type, $html, $css, $javascript, 'custom');
+    foreach ($customWidgets as [$name, $type, $html, $css, $javascript]) {
+        ensure_widget_manager_record($pdo, $name, '[widget=' . widget_shortcode_token($name) . ']', $type, $html, $css, $javascript, 'custom');
     }
 
     $legacyFields = [
@@ -244,10 +265,14 @@ function render_database_widget(PDO $pdo, string $name): string
         COALESCE((SELECT `value` FROM users_meta WHERE `database`='data_widgets' AND database_id=w.widget_id AND `key`=? ORDER BY meta_id DESC LIMIT 1),'enabled') AS widget_status,
         COALESCE((SELECT `value` FROM users_meta WHERE `database`='data_widgets' AND database_id=w.widget_id AND `key`=? ORDER BY meta_id DESC LIMIT 1),'custom') AS manager_kind
         FROM data_widgets w
-        WHERE (w.short_code=? OR w.widget_name=?)
-        ORDER BY CASE WHEN w.short_code=? THEN 0 ELSE 1 END,w.widget_id DESC LIMIT 1");
+        WHERE (w.short_code=? OR w.widget_name=? OR EXISTS (
+            SELECT 1 FROM users_meta alias WHERE alias.`database`='data_widgets' AND alias.database_id=w.widget_id AND alias.`key`=? AND alias.`value`=?
+        ))
+        ORDER BY CASE WHEN w.short_code=? THEN 0
+            WHEN EXISTS (SELECT 1 FROM users_meta alias WHERE alias.`database`='data_widgets' AND alias.database_id=w.widget_id AND alias.`key`=? AND alias.`value`=?) THEN 1
+            ELSE 2 END,w.widget_id DESC LIMIT 1");
     $shortCode = '[widget=' . $name . ']';
-    $stmt->execute([WIDGET_MANAGER_STATUS_META, WIDGET_MANAGER_KIND_META, $shortCode, $name, $shortCode]);
+    $stmt->execute([WIDGET_MANAGER_STATUS_META, WIDGET_MANAGER_KIND_META, $shortCode, $name, WIDGET_MANAGER_SHORTCODE_ALIAS_META, $shortCode, $shortCode, WIDGET_MANAGER_SHORTCODE_ALIAS_META, $shortCode]);
     $widget = $stmt->fetch(PDO::FETCH_ASSOC);
     if (!$widget || $widget['widget_status'] !== 'enabled' || $widget['manager_kind'] === 'default') return '';
 
@@ -259,7 +284,7 @@ function render_database_widget(PDO $pdo, string $name): string
     $html = $source['html'];
     $css = $source['css'];
     $javascript = $source['javascript'];
-    $html = preg_replace_callback('/\[widget=([A-Za-z0-9_\-]+)\]/', static function ($match) use ($pdo): string {
+    $html = preg_replace_callback('/\[widget=([^\]\r\n]+)\]/', static function ($match) use ($pdo): string {
         return render_database_widget($pdo, $match[1]);
     }, $html);
 

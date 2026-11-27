@@ -1,6 +1,7 @@
 <?php
 require __DIR__ . '/includes/bootstrap.php';
 $member = require_member_account();
+require_plan_setting($member, 'dashboard_about');
 render_header(['title'=>'About Me','member_portal'=>true,'member_section'=>'about']);
 ?>
 <section class="member-form-page member-about-page">

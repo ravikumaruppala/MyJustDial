@@ -52,15 +52,26 @@ if (!hash_equals(csrfToken(), (string)($_POST['csrf_token'] ?? ''))) {
     answer($ajax, $formName, ['ok' => false, 'message' => 'Your session expired. Please refresh the page and try again.', 'errors' => []], $_POST, $return);
 }
 
-// 2. Spam trap: a filled hidden field means a bot. Pretend it worked, save nothing.
-if (trim((string)($_POST['mjd_hp'] ?? '')) !== '') {
-    answer($ajax, $formName, ['ok' => true, 'message' => 'Thank you!', 'errors' => []], [], $return);
-}
-
-// 3. The form must exist (and be enabled) - its fields are the only source of truth.
+// 2. The form must exist (and be enabled) - its fields are the only source of truth.
 $form = get_form($pdo, $formName);
 if ($form === null) {
     answer($ajax, $formName, ['ok' => false, 'message' => 'This form is not available.', 'errors' => []], $_POST, $return);
+}
+
+// Paid membership accounts are created only after Razorpay confirms a captured payment.
+if ($formName === 'checkout_paid_form' && (string)($_POST['mjd_payment_action'] ?? '') === 'verify') {
+    try { answer($ajax, $formName, verify_paid_signup($pdo, $_POST), $_POST, $return); }
+    catch (Throwable $e) {
+        error_log('Paid membership verification failed: ' . $e->getMessage());
+        answer($ajax, $formName, ['ok'=>false,'message'=>$e->getMessage(),'errors'=>[]], $_POST, $return);
+    }
+}
+
+// 3. Spam trap: preserve the quiet discard for general forms, but never silently
+// discard a membership signup. Browser autofill can populate visually hidden inputs.
+if (trim((string)($_POST['mjd_hp'] ?? '')) !== '' && !is_member_signup_form($form)
+    && !in_array(strtolower((string)$form['name']), ['contact_form', 'contact_us', 'contact_us_form', 'member_message_form'], true)) {
+    answer($ajax, $formName, ['ok' => true, 'message' => 'Thank you!', 'errors' => []], [], $return);
 }
 
 // 4. Validate every field.
@@ -68,16 +79,72 @@ $check = validate_submission($pdo, $form, $_POST, $_FILES);
 if ($check['errors']) {
     answer($ajax, $formName, ['ok' => false, 'message' => 'Please correct the highlighted fields.', 'errors' => $check['errors']], $_POST, $return);
 }
+$signupPlan = is_member_signup_form($form) ? plan_by_key((string)($_POST['mjd_ctx_plan'] ?? '')) : null;
+if ($signupPlan && !empty($signupPlan['settings']['signup_disabled'])) answer($ajax,$formName,['ok'=>false,'message'=>'Signups for this membership plan are currently unavailable.'],$_POST,$return);
+
+// Enforce the member plan's configured service-category limit on server submissions too.
+if ($formName === 'listing_additional_details_form' && isset($_POST['mjd_service_selection_present'])) {
+    $memberId = max(0, (int)($_POST['mjd_ctx_member'] ?? 0));
+    $memberPlan = $pdo->prepare('SELECT subscription_id FROM users_data WHERE user_id=? LIMIT 1');
+    $memberPlan->execute([$memberId]);
+    $subscriptionId = (int)$memberPlan->fetchColumn();
+    $categoryLimit = membership_settings_for($pdo, $subscriptionId)['category_limit'];
+    $selectedServices = array_values(array_unique(array_filter(array_map('intval', (array)($_POST['mjd_service_ids'] ?? [])), static fn($value) => $value > 0)));
+    if (is_numeric($categoryLimit) && (int)$categoryLimit > 0 && count($selectedServices) > (int)$categoryLimit) {
+        answer($ajax, $formName, ['ok'=>false,'message'=>'Your membership plan allows up to '.(int)$categoryLimit.' service categories.','errors'=>[]], $_POST, $return);
+    }
+}
+if ($formName === 'member_message_form') {
+    $recipientId=max(0,(int)($_POST['mjd_ctx_member']??0));
+    $recipientPlan=$pdo->prepare('SELECT subscription_id FROM users_data WHERE user_id=? LIMIT 1');$recipientPlan->execute([$recipientId]);
+    $recipientSubscription=$recipientPlan->fetchColumn();
+    if (!$recipientSubscription || empty(membership_settings_for($pdo,(int)$recipientSubscription)['profile_messages'])) {
+        answer($ajax,$formName,['ok'=>false,'message'=>'This membership plan is not accepting messages.'],$_POST,$return);
+    }
+}
+
+// A Form Manager CAPTCHA field becomes an actual reCAPTCHA v2 check when keys are set.
+$captchaSettings = recaptcha_settings();
+$hasCaptcha = false;
+foreach ($form['fields'] as $field) if (($field['type'] ?? '') === 'captcha') $hasCaptcha = true;
+if ($hasCaptcha && trim((string)($captchaSettings['site_key'] ?? '')) !== '') {
+    $token = trim((string)($_POST['g-recaptcha-response'] ?? ''));
+    if (!verify_recaptcha_token($token, (string)($_SERVER['REMOTE_ADDR'] ?? ''))) {
+        answer($ajax, $formName, ['ok'=>false,'message'=>'Please complete the reCAPTCHA check.','errors'=>['g-recaptcha-response'=>'Please verify that you are not a robot.']], $_POST, $return);
+    }
+}
+
+if ($formName === 'checkout_paid_form') {
+    try {
+        $planKey = (string)($_POST['mjd_ctx_plan'] ?? '');
+        answer($ajax, $formName, start_paid_signup($pdo, $form, $check['values'], ['plan_key'=>$planKey]), $_POST, $return);
+    } catch (Throwable $e) {
+        error_log('Paid membership order creation failed: ' . $e->getMessage());
+        answer($ajax, $formName, ['ok'=>false,'message'=>$e->getMessage(),'errors'=>[]], $_POST, $return);
+    }
+}
 
 // 5. Store uploads, then save to the database.
 $values = $check['values'];
-foreach (store_uploads($check['uploads']) as $field => $path) { $values[$field] = $path; }
-$plan = plan_by_key((string)($_POST['mjd_ctx_plan'] ?? ''));   // only known plan keys are accepted
+$storedUploads = store_uploads($check['uploads']);
+if ($formName === 'profile_photo_handler_form') {
+    foreach (['profile_photo', 'company_logo'] as $imageField) {
+        if (isset($check['uploads'][$imageField]) && empty($storedUploads[$imageField])) {
+            answer($ajax, $formName, ['ok'=>false,'message'=>'The image could not be saved on the server. Please try again or contact the site administrator.','errors'=>[$imageField=>'Upload failed while saving the image.']], $_POST, $return);
+        }
+    }
+}
+foreach ($storedUploads as $field => $path) { $values[$field] = $path; }
+$plan = plan_by_key((string)($_POST['mjd_ctx_plan'] ?? ($formName === 'checkout_free_form' ? 'free' : '')));
 $result = save_submission($pdo, $form, $values, [
     'return' => $return,
     'member_id' => max(0, (int)($_POST['mjd_ctx_member'] ?? 0)),
     'plan_id' => (int)($plan['subscription_id'] ?? 0),
     'plan_name' => (string)($plan['name'] ?? ''),
+    'signup_status' => (int)($plan['settings']['signup_status'] ?? $site['member_active']),
+    'signup_redirect' => (string)($plan['settings']['signup_redirect'] ?? '/account/home'),
     'reset_token' => (string)($_POST['mjd_reset_token'] ?? ''),
+    'service_selection_present' => $formName === 'listing_additional_details_form' && isset($_POST['mjd_service_selection_present']),
+    'service_ids' => array_values(array_unique(array_filter(array_map('intval', (array)($_POST['mjd_service_ids'] ?? [])), static function ($id) { return $id > 0; }))),
 ]);
 answer($ajax, $formName, $result, $_POST, $return);

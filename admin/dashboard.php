@@ -4,7 +4,8 @@ require __DIR__ . '/../includes/auth.php';
 $pageTitle = 'Dashboard';
 $activeMenu = 'dashboard';
 $pageClass = 'dashboard-page';
-$siteHost = $_SERVER['HTTP_HOST'] ?? 'myjustdial.com';
+$siteHost = preg_replace('/[^a-zA-Z0-9.:-]/', '', (string)($_SERVER['HTTP_HOST'] ?? 'localhost')) ?: 'localhost';
+$siteUrlLabel = $siteHost . rtrim((string)$config['base_url'], '/') . '/website/';
 $memberCount = tableExists($pdo, 'users_data') ? countRows($pdo, 'users_data') : 0;
 require __DIR__ . '/../includes/header.php';
 ?>
@@ -20,7 +21,7 @@ require __DIR__ . '/../includes/header.php';
                     <div class="sm-search"><span>What do you need</span><span>Specializing in</span><span>City or Pin Code</span><em>Search Now</em></div>
                 </div>
             </div>
-            <div class="website-info"><a href="#"><i class="fa fa-link"></i><?= e($siteHost) ?></a>
+            <div class="website-info"><a href="<?= e($config['base_url']) ?>/admin/visit-website.php" target="_blank" rel="noopener" title="<?= e($siteUrlLabel) ?>"><i class="fa fa-link"></i><?= e($siteUrlLabel) ?></a>
                 <p><i class="fa fa-calendar-o"></i>Start Date: <strong>Dec 11, 2025</strong></p>
                 <p><i class="fa fa-users"></i>Members: <strong><?= number_format($memberCount ?: 5) ?></strong></p>
                 <p><i class="fa fa-star-o"></i>Plan: <strong class="plan-pill">Lifetime Plan</strong></p>

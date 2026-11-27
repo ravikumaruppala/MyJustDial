@@ -43,7 +43,7 @@ $logoUrl = $logoPath !== '' ? (preg_match('#^https?://#i', $logoPath) ? $logoPat
         var reader=new FileReader(); reader.onload=function(e){preview.src=e.target.result;}; reader.readAsDataURL(file); del.value='0';
       });
       box.querySelector('[data-photo-delete]').addEventListener('click',function(){
-        input.value=''; del.value='1'; preview.src='<?= e(site_url('assets/images/avatar.svg')) ?>'; error.textContent='';
+        input.value=''; del.value='1'; preview.src=box.getAttribute('data-photo-kind')==='logo' ? '<?= e(site_url('assets/images/logo.svg')) ?>' : '<?= e(site_url('assets/images/avatar.svg')) ?>'; error.textContent='';
       });
     });
   });

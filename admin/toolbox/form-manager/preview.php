@@ -2,6 +2,9 @@
 require __DIR__ . '/../../../includes/bootstrap.php';
 require __DIR__ . '/../../../includes/auth.php';
 require_once __DIR__ . '/../../../website/includes/bootstrap.php';
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Expires: 0');
 
 $id = (int)($_GET['id'] ?? 0);
 $stmt = $pdo->prepare('SELECT * FROM forms WHERE form_id = ?');
@@ -43,8 +46,8 @@ $renderField = static function (array $field) use ($fieldData, $pdo): string {
     $type = $aliases[$normalizedType] ?? $originalType;
     $label = e($field['field_text']);
     $fieldText = trim((string)$field['field_text']);
-    if (preg_match('/\[widget=([A-Za-z0-9_-]+)\]/i', $fieldText)) {
-        $renderedWidgets = preg_replace_callback('/\[widget=([A-Za-z0-9_-]+)\]/i', static function (array $match) use ($pdo): string {
+    if (preg_match('/\[widget=([^\]\r\n]+)\]/i', $fieldText)) {
+        $renderedWidgets = preg_replace_callback('/\[widget=([^\]\r\n]+)\]/i', static function (array $match) use ($pdo): string {
             return render_database_widget($pdo, $match[1]);
         }, $fieldText);
         return '<div class="preview-widget">' . $renderedWidgets . '</div>';

@@ -34,9 +34,10 @@ function clean_url(?string $value): string {
     return preg_match('#^https?://#i', $url) ? $url : '';
 }
 
-/** Look up a membership plan from config by its key ('premium', 'standard', 'free'); null when unknown. */
+/** Look up a configured membership plan by key. Old public links remain accepted. */
 function plan_by_key(string $key): ?array {
     global $site;
+    $key=['premium'=>'gold','standard'=>'silver'][$key]??$key;
     return $site['plans'][$key] ?? null;
 }
 
@@ -64,9 +65,27 @@ function current_url(): string {
 
 /** Logged-in website member (set by the member_login form) or null. */
 function current_member(): ?array {
-    return isset($_SESSION['member_id'])
-        ? ['id' => (int)$_SESSION['member_id'], 'name' => (string)($_SESSION['member_name'] ?? 'Member')]
-        : null;
+    if (empty($_SESSION['member_id']) || (int)$_SESSION['member_id'] <= 0) return null;
+
+    // A stale session (for example, after an account was deleted) used to send
+    // member-login.php to the dashboard while the dashboard sent it straight
+    // back here, creating ERR_TOO_MANY_REDIRECTS. Only treat existing accounts
+    // as logged in and clear invalid session data before returning.
+    global $pdo;
+    if (!isset($pdo) || !tableExists($pdo, 'users_data')) {
+        unset($_SESSION['member_id'], $_SESSION['member_name']);
+        return null;
+    }
+    $stmt = $pdo->prepare('SELECT user_id, first_name, last_name FROM users_data WHERE user_id=? LIMIT 1');
+    $stmt->execute([(int)$_SESSION['member_id']]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row) {
+        unset($_SESSION['member_id'], $_SESSION['member_name']);
+        return null;
+    }
+    $name = trim((string)($row['first_name'] ?? '') . ' ' . (string)($row['last_name'] ?? ''));
+    if ($name !== '') $_SESSION['member_name'] = $name;
+    return ['id' => (int)$row['user_id'], 'name' => (string)($_SESSION['member_name'] ?? 'Member')];
 }
 
 
@@ -101,6 +120,7 @@ function member_account_data(): ?array {
     $q = $pdo->prepare('SELECT subscription_name FROM subscription_types WHERE subscription_id=? LIMIT 1');
     $q->execute([(int)$row['subscription_id']]);
     $row['plan_name'] = (string)($q->fetchColumn() ?: 'Membership Plan');
+    $row['plan_settings'] = membership_settings_for($pdo, (int)$row['subscription_id']);
     return $row;
 }
 
@@ -112,6 +132,14 @@ function require_member_account(): array {
         exit;
     }
     return $member;
+}
+
+/** Enforce a plan-controlled member dashboard capability on both navigation and direct URLs. */
+function require_plan_setting(array $member, string $setting): void {
+    if (empty($member['plan_settings'][$setting])) {
+        header('Location: ' . site_url('member-dashboard.php?notice=plan-feature'));
+        exit;
+    }
 }
 
 /** Renders pagination links for ?page=N while keeping the other query parameters. */

@@ -13,7 +13,7 @@ function do_shortcodes(string $content, array $options = []): string {
     $pdo = null;
     try { $pdo = $GLOBALS['pdo'] ?? null; } catch (Throwable $e) { $pdo = null; }
     if ($pdo instanceof PDO) {
-        $content = preg_replace_callback('/\[widget=([A-Za-z0-9_\-]+)\]/', static function (array $m) use ($pdo): string {
+        $content = preg_replace_callback('/\[widget=([^\]\r\n]+)\]/', static function (array $m) use ($pdo): string {
             return render_database_widget($pdo, $m[1]);
         }, $content);
     }

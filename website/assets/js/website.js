@@ -110,16 +110,70 @@
     message.className = 'mjd-form-msg'; message.textContent = '';
     if (button) { button.disabled = true; }
 
-    fetch(window.MJD.formEndpoint, {
-      method: 'POST', body: new FormData(form), credentials: 'same-origin',
-      headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+    function showError(text) {
+      message.className = 'mjd-form-msg is-error'; message.textContent = text || 'Something went wrong. Please try again.';
+      if (button) button.disabled = false;
+    }
+    function verifyPayment(response) {
+      var data = new FormData(form);
+      data.set('mjd_payment_action', 'verify');
+      data.set('razorpay_payment_id', response.razorpay_payment_id);
+      data.set('razorpay_order_id', response.razorpay_order_id);
+      data.set('razorpay_signature', response.razorpay_signature);
+      return fetch(window.MJD.formEndpoint, { method: 'POST', body: data, credentials: 'same-origin', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+        .then(function (r) { return r.json(); }).then(function (result) {
+          if (result.ok && result.redirect) { window.location.assign(result.redirect); return; }
+          showError(result.message || 'Payment was received, but account creation could not be confirmed. Please contact support.');
+        });
+    }
+
+    var captchaV3 = $('.mjd-recaptcha-v3', form);
+    var captchaReady = Promise.resolve();
+    if (captchaV3) {
+      if (!window.grecaptcha || !window.grecaptcha.ready) {
+        showError('reCAPTCHA is still loading. Please wait a moment and try again.');
+        return;
+      }
+      captchaReady = new Promise(function (resolve, reject) {
+        window.grecaptcha.ready(function () {
+          window.grecaptcha.execute(captchaV3.getAttribute('data-sitekey'), { action: 'public_form_submit' })
+            .then(function (token) {
+              $('input[name="g-recaptcha-response"]', captchaV3).value = token;
+              resolve();
+            }).catch(reject);
+        });
+      });
+    }
+    captchaReady.then(function () {
+      return fetch(window.MJD.formEndpoint, {
+        method: 'POST', body: new FormData(form), credentials: 'same-origin',
+        headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+      });
     })
       .then(function (response) { return response.json(); })
       .then(function (result) {
         if (result.ok) {
+          if (result.payment) {
+            if (typeof window.Razorpay !== 'function') { showError('Payment checkout could not load. Please refresh and try again.'); return; }
+            var checkout = new window.Razorpay({
+              key: result.payment.key, amount: result.payment.amount, currency: result.payment.currency,
+              name: result.payment.name, description: result.payment.description, order_id: result.payment.order_id,
+              prefill: result.payment.prefill,
+              handler: function (response) { verifyPayment(response).catch(function () { showError('We could not verify the payment response. Please contact support before paying again.'); }); },
+              modal: { ondismiss: function () { if (button) button.disabled = false; } }
+            });
+            checkout.on('payment.failed', function (failure) { showError((failure.error && failure.error.description) || 'Payment failed. Please try again.'); });
+            checkout.open(); return;
+          }
+          if (result.redirect) { window.location.assign(result.redirect); return; }
+          if (form.getAttribute('data-form') === 'contact_form' || form.closest('.contact-page')) {
+            form.reset(); message.className = 'mjd-form-msg is-success'; message.textContent = result.message || 'Thank you! Your message has been sent.';
+            if (window.grecaptcha && window.grecaptcha.reset && form.querySelector('.g-recaptcha')) { window.grecaptcha.reset(); }
+            if (button) button.disabled = false;
+            return;
+          }
           showThanks(form, result.message);
-          if (result.redirect) { setTimeout(function () { window.location.assign(result.redirect); }, 350); }
-          else if (result.reload) { setTimeout(function () { window.location.reload(); }, 700); }
+          if (result.reload) { setTimeout(function () { window.location.reload(); }, 700); }
           return;
         }
         var firstBad = null;
@@ -133,13 +187,81 @@
           }
         });
         if (result.message) { message.className = 'mjd-form-msg is-error'; message.textContent = result.message; }
+        if (form.querySelector('.g-recaptcha') && window.grecaptcha && window.grecaptcha.reset) { window.grecaptcha.reset(); }
         if (firstBad) { firstBad.focus(); }
       })
       .catch(function () {
         message.className = 'mjd-form-msg is-error';
         message.textContent = 'Something went wrong. Please try again.';
+        if (form.querySelector('.g-recaptcha') && window.grecaptcha && window.grecaptcha.reset) { window.grecaptcha.reset(); }
       })
-      .then(function () { if (button) { button.disabled = false; } });
+      .then(function () { if (button && button.disabled) { button.disabled = false; } });
+  });
+
+  document.addEventListener('input', function (event) {
+    if (event.target.matches('[name="review_description"]')) {
+      var wrap = event.target.closest('.mjd-review-text-wrap');
+      if (wrap) {
+        var value = event.target.value.trim();
+        var words = value ? value.split(/\s+/).length : 0;
+        var wordCount = $('[data-word-count]', wrap), charCount = $('[data-char-count]', wrap);
+        if (wordCount) wordCount.textContent = String(words);
+        if (charCount) charCount.textContent = String(event.target.value.length);
+      }
+    }
+    if (event.target.matches('.member-service-search')) {
+      var picker = event.target.closest('.member-service-picker');
+      var term = event.target.value.toLowerCase();
+      $$('.member-service-options label', picker).forEach(function (label) { label.hidden = label.textContent.toLowerCase().indexOf(term) === -1; });
+    }
+  });
+  document.addEventListener('change', function (event) {
+    if (!event.target.matches('.member-service-options input[type="checkbox"]')) return;
+    var picker = event.target.closest('.member-service-picker');
+    var checked = $$('.member-service-options input[type="checkbox"]:checked', picker);
+    var count = checked.length;
+    var strong = $('.member-service-count strong', picker);
+    if (strong) strong.textContent = String(count);
+    var titleCount = $('.member-service-title-count', picker);
+    if (titleCount) titleCount.textContent = String(count);
+    var selected = $('.member-service-selected', picker);
+    if (selected) {
+      selected.replaceChildren();
+      checked.forEach(function (checkbox) {
+        var chip = document.createElement('span');
+        chip.className = 'member-service-chip';
+        chip.dataset.serviceId = checkbox.value;
+        chip.appendChild(document.createTextNode(checkbox.parentElement.textContent.trim()));
+        var remove = document.createElement('button');
+        remove.type = 'button';
+        remove.setAttribute('aria-label', 'Remove ' + checkbox.parentElement.textContent.trim());
+        remove.innerHTML = '&times;';
+        chip.appendChild(remove);
+        selected.appendChild(chip);
+      });
+    }
+  });
+  document.addEventListener('click', function (event) {
+    var expandService = event.target.closest('.member-service-expand');
+    if (expandService) {
+      var group = expandService.closest('.member-service-group');
+      var children = group && $('.member-service-children', group);
+      if (children) {
+        var expanded = expandService.getAttribute('aria-expanded') === 'true';
+        expandService.setAttribute('aria-expanded', expanded ? 'false' : 'true');
+        children.hidden = expanded;
+      }
+      return;
+    }
+    var remove = event.target.closest('.member-service-chip button');
+    if (!remove) return;
+    var picker = remove.closest('.member-service-picker');
+    var chip = remove.closest('.member-service-chip');
+    var checkbox = picker && $('.member-service-options input[type="checkbox"][value="' + CSS.escape(chip.dataset.serviceId) + '"]', picker);
+    if (checkbox) {
+      checkbox.checked = false;
+      checkbox.dispatchEvent(new Event('change', { bubbles: true }));
+    }
   });
 
   /** Replace the form with a thank-you message. */
@@ -164,6 +286,28 @@
     };
     category.addEventListener('change', function () { sub.value = ''; syncSub(); });
     syncSub();
+  }
+
+  var searchCategory = $('#searchCat'), searchSub = $('#searchSub'), searchSubSub = $('#searchSubSub');
+  if (searchCategory && searchSub && searchSubSub) {
+    function syncSearchCategories(resetChildren) {
+      if (resetChildren) { searchSub.value = ''; searchSubSub.value = ''; }
+      var topId = searchCategory.value;
+      $$('option[data-profession]', searchSub).forEach(function (option) {
+        var visible = topId !== '' && option.dataset.profession === topId;
+        option.hidden = !visible; option.disabled = !visible;
+      });
+      var subId = searchSub.value;
+      $$('option[data-parent]', searchSubSub).forEach(function (option) {
+        var visible = subId !== '' && option.dataset.parent === subId;
+        option.hidden = !visible; option.disabled = !visible;
+      });
+      if (searchSub.selectedOptions[0] && searchSub.selectedOptions[0].disabled) searchSub.value = '';
+      if (searchSubSub.selectedOptions[0] && searchSubSub.selectedOptions[0].disabled) searchSubSub.value = '';
+    }
+    searchCategory.addEventListener('change', function () { syncSearchCategories(true); });
+    searchSub.addEventListener('change', function () { syncSearchCategories(false); });
+    syncSearchCategories(false);
   }
 
   /* ================= 5. Results: list/grid view, save, phone ================= */
@@ -234,4 +378,52 @@
   $$('select[data-autosubmit]').forEach(function (select) {
     select.addEventListener('change', function () { select.form.submit(); });
   });
+
+  /* Live directory suggestions for members and service categories. */
+  var keywordInput = $('#kw'), suggestionBox = $('#directorySuggestions'), suggestionTimer = null, suggestionRequest = null;
+  if (keywordInput && suggestionBox) {
+    var closeSuggestions = function () { suggestionBox.hidden = true; keywordInput.setAttribute('aria-expanded', 'false'); };
+    var addSuggestionGroup = function (title, rows, kind) {
+      if (!rows.length) return;
+      var heading = document.createElement('div'); heading.className = 'suggestion-heading'; heading.textContent = title; suggestionBox.appendChild(heading);
+      rows.forEach(function (row) {
+        var link = document.createElement('a'); link.className = 'suggestion-item';
+        if (kind === 'member') {
+          link.href = 'search.php?listing=' + encodeURIComponent(row.id);
+          var img = document.createElement('img'); img.alt = '';
+          img.src = row.photo ? (/^https?:\/\//i.test(row.photo) ? row.photo : (window.MJD.websiteBase || '') + '/' + row.photo.replace(/^\//, '')) : (window.MJD.websiteBase || '') + '/assets/images/avatar.svg';
+          link.appendChild(img);
+          var copy = document.createElement('span'); copy.className = 'suggestion-copy';
+          var name = document.createElement('strong'); name.textContent = row.name; copy.appendChild(name);
+          if (row.company) { var company = document.createElement('small'); company.textContent = row.company; copy.appendChild(company); }
+          if (row.location) { var location = document.createElement('small'); location.textContent = row.location; copy.appendChild(location); }
+          link.appendChild(copy);
+        } else {
+          link.href = 'search.php?' + (row.type === 'profession' ? 'category=' + encodeURIComponent(row.id) : (row.parent ? 'subsub=' : 'sub=') + encodeURIComponent(row.id));
+          link.textContent = row.name;
+        }
+        suggestionBox.appendChild(link);
+      });
+    };
+    keywordInput.addEventListener('input', function () {
+      var term = keywordInput.value.trim();
+      clearTimeout(suggestionTimer);
+      if (suggestionRequest) suggestionRequest.abort();
+      if (term.length < 2) { closeSuggestions(); return; }
+      suggestionTimer = setTimeout(function () {
+        suggestionRequest = new AbortController();
+        fetch((window.MJD.suggestionsUrl || 'suggestions.php') + '?q=' + encodeURIComponent(term), { signal: suggestionRequest.signal, headers: { 'Accept': 'application/json' } })
+          .then(function (response) { if (!response.ok) throw new Error('Suggestion request failed'); return response.json(); })
+          .then(function (data) {
+            suggestionBox.replaceChildren();
+            addSuggestionGroup('Listings', data.members || [], 'member');
+            addSuggestionGroup('Sub Categories', data.categories || [], 'category');
+            if (!suggestionBox.childElementCount) { closeSuggestions(); return; }
+            suggestionBox.hidden = false; keywordInput.setAttribute('aria-expanded', 'true');
+          }).catch(function (error) { if (error.name !== 'AbortError') closeSuggestions(); });
+      }, 180);
+    });
+    document.addEventListener('click', function (event) { if (!event.target.closest('.search-suggest-wrap')) closeSuggestions(); });
+    keywordInput.addEventListener('keydown', function (event) { if (event.key === 'Escape') closeSuggestions(); });
+  }
 }());

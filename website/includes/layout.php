@@ -32,8 +32,9 @@ function join_attrs(): string {
 /** "SELECT PLAN" button: opens the sign-up form in the pop-up with the chosen plan attached. */
 function plan_attrs(string $planKey, string $planName): string {
     global $site;
-    $form = $site['forms']['join'];
-    $checkout = $planKey === 'free' ? 'checkout_free_form' : 'checkout_paid_form';
+    $plan=plan_by_key($planKey);
+    if (!$plan || !empty($plan['settings']['signup_disabled'])) return 'href="#" aria-disabled="true" tabindex="-1"';
+    $checkout = (($plan['settings']['signup_form']??'')==='checkout_free_form' || ((float)$plan['monthly']<=0 && (float)$plan['yearly']<=0)) ? 'checkout_free_form' : 'checkout_paid_form';
     return 'href="' . e(site_url('create-account.php?plan=' . urlencode($planKey) . '&form=' . urlencode($checkout))) . '"';
 }
 
@@ -71,9 +72,20 @@ function render_header(array $page = []): void {
 <body class="<?= e(trim(($page['body_class'] ?? '') . ($memberPortal ? ' member-portal' : ''))) ?>">
 <?php if (!$memberPortal && !empty($_SESSION['admin_id']) && !empty($_SESSION['admin_website_preview'])): ?>
 <style>
-.admin-preview-rail{position:fixed;z-index:9998;left:0;top:0;bottom:0;width:56px;background:#202a39;color:#fff;display:flex;flex-direction:column;align-items:center;gap:12px;padding:14px 5px;box-shadow:2px 0 8px #0002}.admin-preview-rail a{width:42px;height:42px;border-radius:4px;background:#2d394b;color:#fff;display:grid;place-items:center;text-decoration:none;font-size:17px}.admin-preview-rail a:hover{background:#0877bd}.admin-preview-rail .rail-spacer{flex:1}.admin-preview-rail~.site-header,.admin-preview-rail~.topnav,.admin-preview-rail~main,.admin-preview-rail~footer{margin-left:56px}.admin-preview-rail~main .member-portal-shell{margin-left:0}@media(max-width:650px){.admin-preview-rail{width:42px}.admin-preview-rail a{width:34px;height:34px}.admin-preview-rail~.site-header,.admin-preview-rail~.topnav,.admin-preview-rail~main,.admin-preview-rail~footer{margin-left:42px}}
+.admin-preview-rail{position:fixed;z-index:9998;left:0;top:0;bottom:0;width:56px;background:#202a39;color:#fff;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 5px;box-shadow:2px 0 8px #0002}.admin-preview-rail a{width:42px;height:42px;border-radius:4px;background:#2d394b;color:#8ea6c5;display:grid;place-items:center;text-decoration:none;font-size:17px;transition:background .15s,color .15s}.admin-preview-rail a:hover,.admin-preview-rail a.is-active{background:#08c7b5;color:#fff}.admin-preview-rail .rail-spacer{flex:1}.admin-preview-rail~.site-header,.admin-preview-rail~.topnav,.admin-preview-rail~main,.admin-preview-rail~footer{margin-left:56px}.admin-preview-rail~main .member-portal-shell{margin-left:0}@media(max-width:650px){.admin-preview-rail{width:42px;gap:7px;padding-inline:4px}.admin-preview-rail a{width:34px;height:34px}.admin-preview-rail~.site-header,.admin-preview-rail~.topnav,.admin-preview-rail~main,.admin-preview-rail~footer{margin-left:42px}}
 </style>
-<aside class="admin-preview-rail" aria-label="Administrator preview toolbar"><a href="<?= e($config['base_url']) ?>/admin/dashboard.php" title="Admin Dashboard"><i class="fa fa-home"></i></a><a href="<?= e($config['base_url']) ?>/admin/my-members.php" title="Search Members"><i class="fa fa-folder-open"></i></a><a href="<?= e(site_url('member-dashboard.php')) ?>" title="Member Dashboard"><i class="fa fa-user"></i></a><a href="<?= e($config['base_url']) ?>/admin/toolbox/form-manager/index.php" title="Form Manager"><i class="fa fa-pencil"></i></a><span class="rail-spacer"></span><a href="<?= e($config['base_url']) ?>/admin/dashboard.php" title="Back to Admin"><i class="fa fa-times"></i></a></aside>
+<aside class="admin-preview-rail" aria-label="Administrator preview toolbar">
+    <a href="<?= e($config['base_url']) ?>/admin/dashboard.php" title="Admin Dashboard" aria-label="Admin dashboard"><i class="fa fa-bars"></i></a>
+    <a href="<?= e(site_url('index.php')) ?>" title="Public Website Home" aria-label="Public website home"><i class="fa fa-home"></i></a>
+    <a href="<?= e($config['base_url']) ?>/admin/member-categories.php" title="Member Categories" aria-label="Member categories"><i class="fa fa-folder-open-o"></i></a>
+    <a href="<?= e($config['base_url']) ?>/admin/toolbox/form-manager/index.php" title="Form Manager" aria-label="Form manager"><i class="fa fa-pencil"></i></a>
+    <a href="<?= e(site_url('search.php')) ?>" title="Search Directory" aria-label="Search directory"><i class="fa fa-search-plus"></i></a>
+    <a href="<?= e(site_url('contact.php')) ?>" title="Contact Us" aria-label="Contact us"><i class="fa fa-comments"></i></a>
+    <a href="<?= e($config['base_url']) ?>/admin/toolbox/widget-manager/index.php" title="Widget Manager" aria-label="Widget manager"><i class="fa fa-paint-brush"></i></a>
+    <span class="rail-spacer"></span>
+    <a href="" title="Refresh Website" aria-label="Refresh website"><i class="fa fa-refresh"></i></a>
+    <a href="<?= e($config['base_url']) ?>/admin/preview-exit.php" title="Close Admin Preview" aria-label="Close admin preview"><i class="fa fa-times"></i></a>
+</aside>
 <?php endif; ?>
 <a class="skip-link" href="#main">Skip to content</a>
 
@@ -193,6 +205,8 @@ function render_header(array $page = []): void {
 function render_footer(): void {
     global $site;
     $forms = $site['forms'];
+    $websiteJsPath = __DIR__ . '/../assets/js/website.js';
+    $websiteJsVersion = is_file($websiteJsPath) ? (string)filemtime($websiteJsPath) : '1';
     ?>
 <?php if (!empty($GLOBALS['member_portal_page'])): ?></div></div><?php endif; ?>
 </main>
@@ -250,8 +264,8 @@ function render_footer(): void {
 <template id="tpl-privacy"><p>We only collect the details you type into our forms (for example name, email and message) so that members and our team can reply to you. We do not sell your information.</p></template>
 
 
-<script>window.MJD = { formEndpoint: <?= json_encode(site_url('form-submit.php')) ?> };</script>
-<script src="<?= e(asset_url('js/website.js')) ?>"></script>
+<script>window.MJD = { formEndpoint: <?= json_encode(site_url('form-submit.php')) ?>, suggestionsUrl: <?= json_encode(site_url('suggestions.php')) ?>, websiteBase: <?= json_encode(rtrim(site_url(), '/')) ?> };</script>
+<script src="<?= e(asset_url('js/website.js') . '?v=' . $websiteJsVersion) ?>"></script>
 <?php if (current_member()): ?><script>
 document.addEventListener('DOMContentLoaded',function(){
  const toggle=document.querySelector('.member-account-toggle');

@@ -10,7 +10,12 @@
 /** WHERE fragment that limits users_data to public directory listings. */
 function member_listing_condition(): string {
     // Active accounts that have a category or a business name (plain "general user" accounts are not listed).
-    return "u.active = :active AND (u.profession_id > 0 OR u.company <> '')";
+    global $pdo;
+    $condition = "u.active = :active AND (u.profession_id > 0 OR u.company <> '')";
+    if (isset($pdo) && tableExists($pdo, 'membership_plan_settings')) {
+        $condition .= " AND NOT EXISTS (SELECT 1 FROM membership_plan_settings mps WHERE mps.subscription_id=u.subscription_id AND mps.is_active=1 AND (JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.searchable'))='false' OR (" . (empty($_SESSION['member_id']) ? "JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.visitor_search'))='false'" : '0=1') . ')))';
+    }
+    return $condition;
 }
 
 /** Full display name of a member row. */
@@ -42,8 +47,8 @@ function search_members(PDO $pdo, array $f, int $page, int $perPage): array {
     $params = [':active' => (int)$site['member_active']];
 
     if (($f['keyword'] ?? '') !== '') {
-        $where[] = "(u.first_name LIKE :k1 OR u.last_name LIKE :k2 OR u.company LIKE :k3 OR u.about_me LIKE :k4 OR CONCAT(u.first_name, ' ', u.last_name) LIKE :k5)";
-        foreach (['k1', 'k2', 'k3', 'k4', 'k5'] as $key) { $params[':' . $key] = '%' . $f['keyword'] . '%'; }
+        $where[] = "(u.first_name LIKE :k1 OR u.last_name LIKE :k2 OR u.company LIKE :k3 OR u.about_me LIKE :k4 OR CONCAT(u.first_name, ' ', u.last_name) LIKE :k5 OR EXISTS (SELECT 1 FROM list_professions cp WHERE cp.profession_id=u.profession_id AND (cp.name LIKE :k6 OR cp.keywords LIKE :k7 OR cp.filename LIKE :k8)) OR EXISTS (SELECT 1 FROM rel_services cr JOIN list_services cs ON cs.service_id=cr.service_id WHERE cr.user_id=u.user_id AND (cs.name LIKE :k9 OR cs.keywords LIKE :k10 OR cs.filename LIKE :k11)))";
+        foreach (['k1', 'k2', 'k3', 'k4', 'k5', 'k6', 'k7', 'k8', 'k9', 'k10', 'k11'] as $key) { $params[':' . $key] = '%' . $f['keyword'] . '%'; }
     }
     if (($f['location'] ?? '') !== '') {
         $where[] = '(u.city LIKE :l1 OR u.zip_code LIKE :l2 OR u.state_ln LIKE :l3 OR u.state_code LIKE :l4 OR u.country_ln LIKE :l5)';
@@ -54,8 +59,13 @@ function search_members(PDO $pdo, array $f, int $page, int $perPage): array {
         $params[':cat'] = (int)$f['category'];
     }
     if ((int)($f['sub'] ?? 0) > 0 && tableExists($pdo, 'rel_services')) {
-        $where[] = 'EXISTS (SELECT 1 FROM rel_services r WHERE r.user_id = u.user_id AND r.service_id = :sub)';
+        $where[] = 'EXISTS (SELECT 1 FROM rel_services r JOIN list_services s ON s.service_id=r.service_id WHERE r.user_id = u.user_id AND (r.service_id = :sub OR s.master_id = :sub_child))';
         $params[':sub'] = (int)$f['sub'];
+        $params[':sub_child'] = (int)$f['sub'];
+    }
+    if ((int)($f['subsub'] ?? 0) > 0 && tableExists($pdo, 'rel_services')) {
+        $where[] = 'EXISTS (SELECT 1 FROM rel_services r WHERE r.user_id = u.user_id AND r.service_id = :subsub)';
+        $params[':subsub'] = (int)$f['subsub'];
     }
 
     // Sort options are whitelisted - the value from the URL is never placed in SQL directly.
@@ -66,6 +76,10 @@ function search_members(PDO $pdo, array $f, int $page, int $perPage): array {
         'oldest'  => 'u.signup_date ASC, u.user_id ASC',
     ];
     $orderBy = $orders[$f['sort'] ?? ''] ?? 'u.featured DESC, u.user_id ASC';
+    if (tableExists($pdo, 'membership_plan_settings')) {
+        $planPriority = "(SELECT COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.search_priority')) AS SIGNED),0) FROM membership_plan_settings mps WHERE mps.subscription_id=u.subscription_id AND mps.is_active=1 LIMIT 1)";
+        $orderBy = $planPriority . ' DESC, ' . $orderBy;
+    }
     $whereSql = implode(' AND ', $where);
 
     $count = $pdo->prepare("SELECT COUNT(*) FROM users_data u WHERE $whereSql");
@@ -74,7 +88,12 @@ function search_members(PDO $pdo, array $f, int $page, int $perPage): array {
 
     $limit  = max(1, $perPage);
     $offset = max(0, ($page - 1) * $limit);
-    $stmt = $pdo->prepare("SELECT u.* FROM users_data u WHERE $whereSql ORDER BY $orderBy LIMIT $limit OFFSET $offset");
+    $photoSelect = tableExists($pdo, 'users_photo') ? ", (SELECT up.file FROM users_photo up WHERE up.user_id=u.user_id AND up.type='photo' ORDER BY up.photo_id DESC LIMIT 1) AS profile_photo, (SELECT ul.file FROM users_photo ul WHERE ul.user_id=u.user_id AND ul.type='logo' ORDER BY ul.photo_id DESC LIMIT 1) AS company_logo" : ", '' AS profile_photo, '' AS company_logo";
+    if (tableExists($pdo, 'users_meta')) {
+        $photoSelect = str_replace("(SELECT up.file FROM users_photo up WHERE up.user_id=u.user_id AND up.type='photo' ORDER BY up.photo_id DESC LIMIT 1)", "COALESCE((SELECT up.file FROM users_photo up WHERE up.user_id=u.user_id AND up.type='photo' ORDER BY up.photo_id DESC LIMIT 1), (SELECT pm.value FROM users_meta pm WHERE pm.`database`='users_data' AND pm.database_id=u.user_id AND pm.`key`='profile_photo' ORDER BY pm.meta_id DESC LIMIT 1))", $photoSelect);
+        $photoSelect = str_replace("(SELECT ul.file FROM users_photo ul WHERE ul.user_id=u.user_id AND ul.type='logo' ORDER BY ul.photo_id DESC LIMIT 1)", "COALESCE((SELECT ul.file FROM users_photo ul WHERE ul.user_id=u.user_id AND ul.type='logo' ORDER BY ul.photo_id DESC LIMIT 1), (SELECT lm.value FROM users_meta lm WHERE lm.`database`='users_data' AND lm.database_id=u.user_id AND lm.`key`='company_logo' ORDER BY lm.meta_id DESC LIMIT 1))", $photoSelect);
+    }
+    $stmt = $pdo->prepare("SELECT u.*, cp.name AS category_name, (SELECT GROUP_CONCAT(DISTINCT cs2.name ORDER BY cs2.sort_order SEPARATOR ', ') FROM rel_services cr2 JOIN list_services cs2 ON cs2.service_id=cr2.service_id WHERE cr2.user_id=u.user_id) AS service_names $photoSelect FROM users_data u LEFT JOIN list_professions cp ON cp.profession_id=u.profession_id WHERE $whereSql ORDER BY $orderBy LIMIT $limit OFFSET $offset");
     $stmt->execute($params);
     return ['rows' => $stmt->fetchAll(), 'total' => $total];
 }
@@ -104,11 +123,20 @@ function get_member(PDO $pdo, int $id): ?array {
     $stmt->execute([':active' => (int)$site['member_active'], ':id' => $id]);
     $row = $stmt->fetch();
     if (!$row) return null;
+    $planSettings=membership_settings_for($pdo,(int)$row['subscription_id']);
+    if (empty($planSettings['searchable']) || (empty($_SESSION['member_id']) && empty($planSettings['visitor_search']))) return null;
+    $row['plan_settings']=$planSettings;
     $row['profile_photo'] = '';
+    $row['company_logo'] = '';
     if (tableExists($pdo, 'users_photo')) {
-        $photo = $pdo->prepare("SELECT file FROM users_photo WHERE user_id=? AND type='photo' ORDER BY photo_id DESC LIMIT 1");
+        $photo = $pdo->prepare("SELECT type,file FROM users_photo WHERE user_id=? AND type IN ('photo','logo') ORDER BY photo_id DESC");
         $photo->execute([$id]);
-        $row['profile_photo'] = (string)($photo->fetchColumn() ?: '');
+        foreach ($photo->fetchAll(PDO::FETCH_ASSOC) as $image) if ($row[$image['type'] === 'logo' ? 'company_logo' : 'profile_photo'] === '') $row[$image['type'] === 'logo' ? 'company_logo' : 'profile_photo'] = (string)$image['file'];
+    }
+    if (tableExists($pdo, 'users_meta')) {
+        $meta = $pdo->prepare("SELECT `key`,`value` FROM users_meta WHERE `database`='users_data' AND database_id=? AND `key` IN ('profile_photo','company_logo') ORDER BY meta_id DESC");
+        $meta->execute([$id]);
+        foreach ($meta->fetchAll(PDO::FETCH_ASSOC) as $image) { $key = $image['key'] === 'company_logo' ? 'company_logo' : 'profile_photo'; if ($row[$key] === '') $row[$key] = (string)$image['value']; }
     }
     if ($row['profile_photo'] === '' && tableExists($pdo, 'users_meta')) {
         $meta = $pdo->prepare("SELECT `value` FROM users_meta WHERE `database`='users_data' AND database_id=? AND `key`='profile_photo' ORDER BY meta_id DESC LIMIT 1");
@@ -125,7 +153,7 @@ function get_categories(PDO $pdo): array {
         $out['professions'] = $pdo->query('SELECT profession_id, name FROM list_professions ORDER BY sort_order, name')->fetchAll();
     }
     if (tableExists($pdo, 'list_services')) {
-        $out['services'] = $pdo->query('SELECT service_id, name, profession_id FROM list_services ORDER BY sort_order, name')->fetchAll();
+        $out['services'] = $pdo->query('SELECT service_id, name, profession_id, master_id, keywords, filename FROM list_services ORDER BY sort_order, name')->fetchAll();
     }
     return $out;
 }

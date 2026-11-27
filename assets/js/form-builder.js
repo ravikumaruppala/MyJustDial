@@ -13,8 +13,11 @@
   var descInput = document.getElementById('formDescription');
   var formName = document.getElementById('fbFormName');
   var shortcodeEl = document.getElementById('shortcodePreview');
-  var settingsCard = document.getElementById('formSettingsCard');
   var toast = document.getElementById('fbToast');
+  var settingsModal = document.getElementById('formSettingsModal');
+  var formNameInput = document.getElementById('formNameInput');
+  var settings = window.MJD_FORM_SETTINGS || {};
+  var manualSystemName = false;
   var groups = window.MJD_FIELD_GROUPS || {};
   var lists = window.MJD_FIELD_DATA || {};
 
@@ -69,6 +72,179 @@
     toast.classList.add('is-visible');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(function () { toast.classList.remove('is-visible'); }, isError ? 5000 : 2600);
+  }
+  function populateSelect(select, values, selected, emptyLabel) {
+    select.innerHTML = '';
+    if (emptyLabel) {
+      var empty = document.createElement('option');
+      empty.value = '';
+      empty.textContent = emptyLabel;
+      select.appendChild(empty);
+    }
+    values.forEach(function (value) {
+      var option = document.createElement('option');
+      option.value = value;
+      option.textContent = value;
+      select.appendChild(option);
+    });
+    if (selected && !values.some(function (value) { return value === selected; })) {
+      var saved = document.createElement('option');
+      saved.value = selected;
+      saved.textContent = selected;
+      select.appendChild(saved);
+    }
+    select.value = selected || '';
+  }
+  function enhanceSearchableSelect(select) {
+    var wrapper = document.createElement('div');
+    wrapper.className = 'fb-search-picker';
+    select.parentNode.insertBefore(wrapper, select);
+    wrapper.appendChild(select);
+    select.classList.add('fb-search-picker-source');
+
+    var trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'fb-search-picker-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+    var caret = document.createElement('i');
+    caret.className = 'fa fa-caret-down';
+    caret.setAttribute('aria-hidden', 'true');
+    var value = document.createElement('span');
+    trigger.appendChild(value);
+    trigger.appendChild(caret);
+
+    var menu = document.createElement('div');
+    menu.className = 'fb-search-picker-menu';
+    menu.hidden = true;
+    var search = document.createElement('input');
+    search.type = 'search';
+    search.className = 'fb-search-picker-search';
+    search.placeholder = 'Search...';
+    search.setAttribute('aria-label', 'Search email templates');
+    var options = document.createElement('div');
+    options.className = 'fb-search-picker-options';
+    options.setAttribute('role', 'listbox');
+    menu.appendChild(search);
+    menu.appendChild(options);
+    wrapper.appendChild(trigger);
+    wrapper.appendChild(menu);
+
+    function renderOptions() {
+      var query = search.value.trim().toLowerCase();
+      options.textContent = '';
+      Array.prototype.forEach.call(select.options, function (option) {
+        if (option.value === '' || (query && option.text.toLowerCase().indexOf(query) === -1)) return;
+        var item = document.createElement('button');
+        item.type = 'button';
+        item.className = 'fb-search-picker-option' + (option.value === select.value ? ' is-selected' : '');
+        item.setAttribute('role', 'option');
+        item.setAttribute('aria-selected', String(option.value === select.value));
+        item.textContent = option.text;
+        item.addEventListener('click', function () {
+          select.value = option.value;
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+          close();
+          syncValue();
+          trigger.focus();
+        });
+        options.appendChild(item);
+      });
+      if (!options.children.length) {
+        var empty = document.createElement('div');
+        empty.className = 'fb-search-picker-empty';
+        empty.textContent = 'No email templates found.';
+        options.appendChild(empty);
+      }
+    }
+    function syncValue() {
+      var option = select.options[select.selectedIndex];
+      value.textContent = option ? option.text : '';
+    }
+    function open() {
+      menu.hidden = false;
+      trigger.setAttribute('aria-expanded', 'true');
+      search.value = '';
+      renderOptions();
+      search.focus();
+    }
+    function close() {
+      menu.hidden = true;
+      trigger.setAttribute('aria-expanded', 'false');
+    }
+    trigger.addEventListener('click', function () { menu.hidden ? open() : close(); });
+    search.addEventListener('input', renderOptions);
+    search.addEventListener('keydown', function (event) {
+      if (event.key === 'Escape') { close(); trigger.focus(); }
+      if (event.key === 'Enter') {
+        var first = options.querySelector('.fb-search-picker-option');
+        if (first) { event.preventDefault(); first.click(); }
+      }
+    });
+    select.addEventListener('change', syncValue);
+    document.addEventListener('click', function (event) { if (!wrapper.contains(event.target)) close(); });
+    syncValue();
+  }
+  function getSettingsPayload() {
+    return {
+      afterSubmit: document.getElementById('afterSubmit').value,
+      successMessage: document.getElementById('successMessage').value,
+      userNotification: document.getElementById('userNotification').checked,
+      userEmailTemplate: document.getElementById('userEmailTemplate').value,
+      adminNotification: document.getElementById('adminNotification').checked,
+      adminEmailTemplate: document.getElementById('adminEmailTemplate').value,
+      adminEmails: document.getElementById('adminEmails').value,
+      labelPosition: document.getElementById('labelPosition').value,
+      labelAsPlaceholder: document.getElementById('labelAsPlaceholder').checked,
+      inputCssClasses: document.getElementById('inputCssClasses').value,
+      formElementId: document.getElementById('formElementId').value,
+      formCssClasses: document.getElementById('formCssClasses').value,
+      formInlineStyles: document.getElementById('formInlineStyles').value,
+      saveActionUrl: document.getElementById('saveActionUrl').value,
+      replaceAfterSubmit: document.getElementById('replaceAfterSubmit').value,
+      databaseTable: document.getElementById('formDatabaseTable').value,
+      primaryKey: document.getElementById('formPrimaryKey').value
+    };
+  }
+  function initializeSettings() {
+    document.getElementById('afterSubmit').value = Object.prototype.hasOwnProperty.call(settings, 'afterSubmit') ? settings.afterSubmit : 'success_popup';
+    document.getElementById('successMessage').value = settings.successMessage || '';
+    document.getElementById('userNotification').checked = !!settings.userNotification;
+    document.getElementById('adminNotification').checked = !!settings.adminNotification;
+    document.getElementById('adminEmails').value = settings.adminEmails || '';
+    document.getElementById('labelPosition').value = settings.labelPosition || 'above';
+    document.getElementById('labelAsPlaceholder').checked = !!settings.labelAsPlaceholder;
+    document.getElementById('inputCssClasses').value = settings.inputCssClasses || 'form-control';
+    document.getElementById('formElementId').value = settings.formElementId || '';
+    document.getElementById('formCssClasses').value = settings.formCssClasses || 'form-control';
+    document.getElementById('formInlineStyles').value = settings.formInlineStyles || '';
+    document.getElementById('saveActionUrl').value = settings.saveActionUrl || '';
+    document.getElementById('replaceAfterSubmit').value = settings.replaceAfterSubmit || '';
+    document.getElementById('formPrimaryKey').value = settings.primaryKey || window.MJD_FORM_PRIMARY_KEY || '';
+    populateSelect(document.getElementById('userEmailTemplate'), window.MJD_EMAIL_TEMPLATES || [], settings.userEmailTemplate || '', 'Select an email template');
+    populateSelect(document.getElementById('adminEmailTemplate'), window.MJD_EMAIL_TEMPLATES || [], settings.adminEmailTemplate || '', 'Select an email template');
+    enhanceSearchableSelect(document.getElementById('userEmailTemplate'));
+    enhanceSearchableSelect(document.getElementById('adminEmailTemplate'));
+    populateSelect(document.getElementById('formDatabaseTable'), window.MJD_DATABASE_TABLES || [], window.MJD_FORM_TABLE || '', 'Select a database table');
+    variableInput.value = window.MJD_FORM_SYSTEM_NAME || document.getElementById('formSystemName').value;
+    var tableSelect = document.getElementById('formDatabaseTable');
+    var primaryKeyInput = document.getElementById('formPrimaryKey');
+    var initialTable = tableSelect.value;
+    var primaryKeyManuallyChanged = false;
+    primaryKeyInput.addEventListener('input', function () { primaryKeyManuallyChanged = true; });
+    tableSelect.addEventListener('change', function () {
+      if (!primaryKeyManuallyChanged || tableSelect.value !== initialTable) {
+        primaryKeyInput.value = (window.MJD_DATABASE_PRIMARY_KEYS || {})[tableSelect.value] || '';
+        primaryKeyManuallyChanged = false;
+      }
+      initialTable = tableSelect.value;
+    });
+    document.querySelectorAll('.fb-settings-toggle input').forEach(function (input) {
+      var text = input.parentNode.querySelector('.fb-settings-toggle-text');
+      function updateToggle() { text.textContent = input.checked ? 'ON' : 'OFF'; }
+      input.addEventListener('change', updateToggle);
+      updateToggle();
+    });
   }
   function defaultSettings() {
     return { inputView: true, displayView: true, leadPreviews: false, includeEmails: true, tableView: true, adminOnly: false, altInput: '', altDisplay: '', altEmail: '', altTable: '' };
@@ -239,15 +415,15 @@
     return '<input class="pv-control" type="' + it + '" disabled placeholder="' + ph + '"' + (it === 'file' ? '' : ' value="' + val + '"') + '>';
   }
   function pvWidget(name) {
-    var widgetUrl = (window.MJD_WIDGET_PREVIEW_URL || '') + '?name=' + encodeURIComponent(name);
+    var widgetUrl = (window.MJD_WIDGET_PREVIEW_URL || '') + '?name=' + encodeURIComponent(name) + '&_mjd_preview=' + Date.now();
     return '<div class="pv-field pv-html"><iframe class="pv-html-frame pv-widget-frame" title="Widget preview" sandbox="allow-scripts" src="' + esc(widgetUrl) + '" style="width:100%;height:150px;min-height:150px;border:1px solid #dce2e8;border-radius:6px;background:#fff"></iframe></div>';
   }
   function pvField(f) {
     var s = f.settings || {};
     if (s.inputView === false) return '';
     var t = f.type;
-    var widgetMatch = /^\s*\[widget=([A-Za-z0-9_-]+)\]\s*$/i.exec(String(f.label || ''));
-    if (widgetMatch) return pvWidget(widgetMatch[1]);
+    var widgetMatch = /^\s*\[widget=([^\]\r\n]+)\]\s*$/i.exec(String(f.label || ''));
+    if (widgetMatch) return pvWidget(widgetMatch[1].trim());
     if (t === 'section') return '<div class="pv-section"><h2>' + esc(f.label) + '</h2></div>';
     if (t === 'honeypot' || t === 'hidden') return '';
     if (t === 'submit') return '<div class="pv-field"><button type="button" class="pv-submit" disabled>' + esc(f.label || 'Submit') + '</button></div>';
@@ -257,9 +433,8 @@
       var labelIsTemplate = /^(?:<\?php\s*(?:include|require)(?:_once)?\s*\(?\s*['\"])?[A-Za-z0-9_-]+\.php(?:['\"]\s*\)?\s*;?\s*\?>)?$/i.test(fieldLabel);
       var labelIsWidget = /^\s*\[widget=/i.test(fieldLabel);
       var txt = (labelIsTemplate || labelIsWidget ? fieldLabel : (f.description || fieldLabel)).trim();
-      if (/^\s*\[widget=([A-Za-z0-9_\-]+)\]/i.test(txt)) {
-        return pvWidget(txt.match(/^\s*\[widget=([A-Za-z0-9_\-]+)\]/i)[1]);
-      }
+      var htmlWidgetMatch = /^\s*\[widget=([^\]\r\n]+)\]/i.exec(txt);
+      if (htmlWidgetMatch) return pvWidget(htmlWidgetMatch[1].trim());
       var phpFile = txt.match(/^(?:<\?php\s*(?:include|require)(?:_once)?\s*\(?\s*['\"])?([A-Za-z0-9_-]+\.php)(?:['\"]\s*\)?\s*;?\s*\?>)?$/i);
       if (phpFile) return '<div class="pv-field pv-html"><iframe class="pv-html-frame pv-php-frame" title="PHP template preview" src="' + esc((window.MJD_PHP_PREVIEW_URL || '') + '?file=' + encodeURIComponent(phpFile[1])) + '" style="width:100%;min-height:520px;border:1px solid #dce2e8;border-radius:6px;background:#fff"></iframe></div>';
       // Render administrator-authored HTML in an isolated preview frame instead of showing source text.
@@ -284,6 +459,15 @@
       }
     });
   }
+
+  window.addEventListener('focus', function () {
+    var frames = preview.querySelectorAll('iframe.pv-widget-frame');
+    for (var i = 0; i < frames.length; i++) {
+      var src = frames[i].getAttribute('src') || '';
+      src = src.replace(/([?&])_mjd_preview=[^&]*/, '');
+      frames[i].setAttribute('src', src + (src.indexOf('?') === -1 ? '?' : '&') + '_mjd_preview=' + Date.now() + '-' + i);
+    }
+  });
 
   /* ---------- editing ---------- */
   list.addEventListener('input', function (e) { onEdit(e, false); });
@@ -468,19 +652,60 @@
   });
 
   /* ---------- form settings / shortcode ---------- */
-  function refreshNickname() {
-    var v = toVariable(nicknameInput.value);
-    variableInput.value = v;
-    shortcodeEl.textContent = '[form=' + (v || 'your_form_variable') + ']';
-    formName.textContent = nicknameInput.value.trim() || 'Untitled form';
+  function updateShortcode() {
+    var variable = variableInput.value.trim() || 'your_form_variable';
+    shortcodeEl.textContent = '[form=' + variable + ']';
+  }
+  function refreshFormName() {
+    nicknameInput.value = formNameInput.value;
+    titleInput.value = formNameInput.value;
+    formName.textContent = formNameInput.value.trim() || 'Untitled form';
+    if (!manualSystemName) variableInput.value = toVariable(formNameInput.value);
+    updateShortcode();
     setDirty(true);
   }
-  nicknameInput.addEventListener('input', refreshNickname);
-  titleInput.addEventListener('input', function () { setDirty(true); });
-  descInput.addEventListener('input', function () { setDirty(true); });
+  formNameInput.addEventListener('input', refreshFormName);
+  variableInput.addEventListener('input', function () {
+    manualSystemName = true;
+    updateShortcode();
+    setDirty(true);
+  });
+  document.getElementById('formSettingsModal').querySelectorAll('[data-settings-tab]').forEach(function (tab) {
+    tab.addEventListener('click', function () {
+      document.querySelectorAll('[data-settings-tab]').forEach(function (item) {
+        var active = item === tab;
+        item.classList.toggle('is-active', active);
+        item.setAttribute('aria-selected', String(active));
+      });
+      document.querySelectorAll('.fb-settings-tab-panel').forEach(function (panel) {
+        var active = panel.id === tab.getAttribute('data-settings-tab');
+        panel.classList.toggle('is-active', active);
+        panel.hidden = !active;
+      });
+    });
+  });
+  function closeSettings() {
+    settingsModal.classList.remove('is-open');
+    settingsModal.setAttribute('aria-hidden', 'true');
+    document.body.classList.remove('fb-settings-open');
+    document.getElementById('toggleFormSettings').setAttribute('aria-expanded', 'false');
+  }
   document.getElementById('toggleFormSettings').addEventListener('click', function () {
-    var collapsed = settingsCard.classList.toggle('is-collapsed');
-    this.setAttribute('aria-expanded', String(!collapsed));
+    settingsModal.classList.add('is-open');
+    settingsModal.setAttribute('aria-hidden', 'false');
+    document.body.classList.add('fb-settings-open');
+    this.setAttribute('aria-expanded', 'true');
+  });
+  document.getElementById('closeFormSettings').addEventListener('click', closeSettings);
+  settingsModal.addEventListener('click', function (event) {
+    if (event.target === settingsModal) closeSettings();
+  });
+  document.addEventListener('keydown', function (event) {
+    if (event.key === 'Escape' && settingsModal.classList.contains('is-open')) closeSettings();
+  });
+  settingsModal.querySelectorAll('input, select').forEach(function (control) {
+    control.addEventListener('input', function () { setDirty(true); });
+    control.addEventListener('change', function () { setDirty(true); });
   });
   document.getElementById('copyShortcode').addEventListener('click', function () {
     var text = shortcodeEl.textContent, btn = this, original = btn.innerHTML;
@@ -488,17 +713,23 @@
     if (navigator.clipboard && window.isSecureContext) navigator.clipboard.writeText(text).then(done, function () { window.prompt('Copy this shortcode:', text); });
     else { var t = document.createElement('textarea'); t.value = text; document.body.appendChild(t); t.select(); try { document.execCommand('copy'); done(); } catch (err) { window.prompt('Copy this shortcode:', text); } t.remove(); }
   });
+  document.querySelectorAll('.fb-settings-static-link').forEach(function (link) {
+    link.addEventListener('click', function (event) { event.preventDefault(); });
+  });
 
   /* ---------- save: store in the database, then refresh the preview from what was stored ---------- */
-  function save() {
+  function save(closeModalOnSuccess) {
     if (saving) return;
-    if (!toVariable(nicknameInput.value)) {
-      settingsCard.classList.remove('is-collapsed');
-      nicknameInput.focus();
-      showToast('Enter a form nickname containing at least one letter or number.', true);
+    if (!formNameInput.value.trim()) {
+      showToast('Enter a form name.', true);
+      return;
+    }
+    if (!/^[a-zA-Z0-9_]+$/.test(variableInput.value.trim())) {
+      showToast('Form System Name can only contain letters, numbers, and underscores.', true);
       return;
     }
     saving = true; saveBtn.disabled = true; saveBtn.textContent = 'Saving\u2026';
+    settingsModal.querySelectorAll('[data-settings-save]').forEach(function (button) { button.disabled = true; });
     var form = document.getElementById('formBuilder');
     var body = new FormData();
     body.append('csrf_token', form.elements.csrf_token.value);
@@ -506,6 +737,8 @@
     body.append('form_nickname', nicknameInput.value);
     body.append('form_title', titleInput.value);
     body.append('form_desc', descInput.value);
+    body.append('form_system_name', variableInput.value.trim());
+    body.append('form_settings_json', JSON.stringify(getSettingsPayload()));
     body.append('fields_json', JSON.stringify(fields.map(function (f) {
       var c = clone(f); delete c.open; delete c.nameTouched; return c;
     })));
@@ -525,11 +758,20 @@
         renderPreview();
         setDirty(false);
         showToast('Changes saved \u2014 preview updated.');
+        if (closeModalOnSuccess) closeSettings();
       })
       .catch(function (err) { showToast(err.message || 'Save failed.', true); })
-      .then(function () { saving = false; saveBtn.disabled = false; saveBtn.textContent = 'Save Changes'; });
+      .then(function () {
+        saving = false;
+        saveBtn.disabled = false;
+        saveBtn.textContent = 'Save Changes';
+        settingsModal.querySelectorAll('[data-settings-save]').forEach(function (button) { button.disabled = false; });
+      });
   }
-  saveBtn.addEventListener('click', save);
+  saveBtn.addEventListener('click', function () { save(false); });
+  settingsModal.querySelectorAll('[data-settings-save]').forEach(function (button) {
+    button.addEventListener('click', function () { save(true); });
+  });
   document.addEventListener('keydown', function (e) {
     if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) { e.preventDefault(); save(); }
   });
@@ -538,6 +780,7 @@
   });
 
   /* ---------- start ---------- */
+  initializeSettings();
   var initial = Array.isArray(window.MJD_INITIAL_FIELDS) ? window.MJD_INITIAL_FIELDS : [];
   var starting = false;
   if (window.MJD_IS_NEW_FORM && !initial.length) {

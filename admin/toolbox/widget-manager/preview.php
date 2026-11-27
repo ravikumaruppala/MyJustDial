@@ -24,7 +24,10 @@ if($id>0){
 if(!$widget){http_response_code(404);exit('Widget not found');}
 $source=normalize_data_widget_source((string)$widget['html_code'],(string)$widget['css_code'],(string)$widget['js_code']);
 $html=$source['html'];$css=$source['css'];$javascript=$source['javascript'];
-$html=preg_replace_callback('/\[widget=([A-Za-z0-9_\-]+)\]/',static function($match)use($pdo){return render_database_widget($pdo,$match[1]);},$html);
+$html=preg_replace_callback('/\[widget=([^\]\r\n]+)\]/',static function($match)use($pdo){return render_database_widget($pdo,$match[1]);},$html);
 header('Content-Type: text/html; charset=utf-8');
+header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
+header('Pragma: no-cache');
+header('Expires: 0');
 $resizeScript = '<script>(function(){function reportHeight(){var body=document.body,doc=document.documentElement,height=Math.max(body?body.scrollHeight:0,doc?doc.scrollHeight:0,body?body.offsetHeight:0,doc?doc.offsetHeight:0);if(parent!==window)parent.postMessage({type:"mjd-widget-preview-height",height:height},"*");}reportHeight();if(window.ResizeObserver){var observer=new ResizeObserver(reportHeight);observer.observe(document.documentElement);observer.observe(document.body);}window.addEventListener("load",reportHeight);window.addEventListener("resize",reportHeight);if(window.requestAnimationFrame)requestAnimationFrame(reportHeight);})();</script>';
 echo '<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>body{font:14px Arial,sans-serif;margin:20px;color:#273542;background:#fff}</style>'.widget_code_block($css,'style').'</head><body>'.$html.widget_javascript_block($javascript).$resizeScript.'</body></html>';

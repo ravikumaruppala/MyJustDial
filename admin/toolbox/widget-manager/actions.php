@@ -76,12 +76,12 @@ if($action==='history'){
     $base=(string)$widget['widget_name'].' (Copy';$suffix=')';$name=$base.$suffix;$number=2;
     $check=$pdo->prepare('SELECT COUNT(*) FROM data_widgets WHERE widget_name=? OR short_code=?');
     do{
-        $variable=strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/','_',$name),'_'));
+        $variable=widget_shortcode_token($name);
         $check->execute([$name,'[widget='.$variable.']']);
         if(!(int)$check->fetchColumn())break;
         $name=$base.' '.$number++.')';
     }while(true);
-    $variable=strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/','_',$name),'_'));
+    $variable=widget_shortcode_token($name);
     insert_data_widget($pdo,$name,'[widget='.$variable.']',(string)$widget['widget_type'],(string)$widget['widget_data'],(string)$widget['widget_style'],(string)$widget['widget_javascript'],'custom');
     flash('success','Widget cloned successfully.');
 }else{

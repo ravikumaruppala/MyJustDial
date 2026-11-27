@@ -42,12 +42,14 @@ $defaults = [
 ['Sub Accounts','sub_accounts_form','11/28/2025'],
 ['Unsubscribe Email','unsubscribe_email','02/15/2023'],
 ['Website - Coming Soon','coming_soon_form','11/19/2019'],
-['Website - Contact Us','contact_form','08/13/2025'],
 ['Website - Lead Form - Get Matched','bootstrap_get_match','06/30/2025'],
 ['Website - Newsletter Signup Form','newsletter_modal_signup','10/05/2025'],
 ['Website - Report This Post (add-on)','report_post_form','03/28/2019']];
 $seed=$pdo->prepare("INSERT IGNORE INTO default_forms_catalog(form_name,short_code,last_update) VALUES(?,?,?)");
 foreach($defaults as $row){$seed->execute($row);}
+// The public site uses the editable custom `contact_form`; this legacy catalog
+// entry duplicates its shortcode and is not a separate public form.
+$pdo->exec("DELETE FROM default_forms_catalog WHERE form_name='Website - Contact Us' AND short_code='contact_form'");
 $q=trim($_GET['q']??''); $statusRaw=$_GET['status']??'all'; $typeRaw=$_GET['type']??'all'; $sort=$_GET['sort']??'name';
 $status=in_array($statusRaw,['enabled','disabled'],true)?$statusRaw:'all';
 $type=in_array($typeRaw,['member','posts','general'],true)?$typeRaw:'all';

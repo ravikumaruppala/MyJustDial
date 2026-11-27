@@ -26,34 +26,74 @@ $id = (int)($_POST['form_id'] ?? 0);
 $nickname = trim($_POST['form_nickname'] ?? '');
 $title = trim($_POST['form_title'] ?? '');
 $description = trim($_POST['form_desc'] ?? '');
-$variable = strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/', '_', $nickname), '_'));
-$variable = preg_replace('/_+/', '_', $variable);
+$hasSystemName = isset($_POST['form_system_name']) && trim((string)$_POST['form_system_name']) !== '';
+$variable = trim((string)($_POST['form_system_name'] ?? ''));
+if ($variable === '') {
+    $variable = strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/', '_', $nickname), '_'));
+    $variable = preg_replace('/_+/', '_', $variable);
+}
 $back = $id > 0 ? '/admin/toolbox/form-manager/edit.php?id=' . $id : '/admin/toolbox/form-manager/index.php';
 if ($id <= 0) { respond($wantsJson, false, 'This form does not exist yet. Create it from Form Manager first.', [], $back); }
-if ($nickname === '' || $variable === '') { respond($wantsJson, false, 'Enter a form nickname containing at least one letter or number.', [], $back); }
+if ($nickname === '' || $variable === '') { respond($wantsJson, false, 'Enter a form name and system name.', [], $back); }
+if (strlen($nickname) > 255 || strlen($variable) > 255 || !preg_match('/^[a-zA-Z0-9_]+$/', $variable)) {
+    respond($wantsJson, false, 'The form name is too long or the system name contains unsupported characters.', [], $back);
+}
 
 try {
     $fields = json_decode($_POST['fields_json'] ?? '[]', true, 512, JSON_THROW_ON_ERROR);
     if (!is_array($fields)) { throw new RuntimeException('Invalid fields data.'); }
+    $formSettings = json_decode($_POST['form_settings_json'] ?? '{}', true, 512, JSON_THROW_ON_ERROR);
+    if (!is_array($formSettings)) { throw new RuntimeException('Invalid form settings data.'); }
+    $afterSubmitOptions = ['', 'success_popup', 'success_alert', 'redirect', 'member_save'];
+    $formSettings['afterSubmit'] = in_array($formSettings['afterSubmit'] ?? '', $afterSubmitOptions, true) ? $formSettings['afterSubmit'] : '';
+    $formSettings['labelPosition'] = in_array($formSettings['labelPosition'] ?? '', ['above', 'left'], true) ? $formSettings['labelPosition'] : 'above';
+    foreach (['userNotification', 'adminNotification', 'labelAsPlaceholder'] as $flag) {
+        $formSettings[$flag] = !empty($formSettings[$flag]);
+    }
+    foreach ([
+        'successMessage' => 1000, 'userEmailTemplate' => 255, 'adminEmailTemplate' => 255,
+        'adminEmails' => 255, 'inputCssClasses' => 255, 'formElementId' => 255,
+        'formCssClasses' => 255, 'formInlineStyles' => 65535, 'saveActionUrl' => 65535,
+        'replaceAfterSubmit' => 255, 'databaseTable' => 255, 'primaryKey' => 255,
+    ] as $key => $maxLength) {
+        $value = trim((string)($formSettings[$key] ?? ''));
+        if (strlen($value) > $maxLength) {
+            throw new RuntimeException('A form setting exceeds the maximum supported length.');
+        }
+        $formSettings[$key] = $value;
+    }
+    if ($formSettings['databaseTable'] !== '' && !tableExists($pdo, $formSettings['databaseTable'])) {
+        throw new RuntimeException('The selected database table no longer exists. Reload the page and try again.');
+    }
     $pdo->beginTransaction();
 
     $check = $pdo->prepare("SELECT form_name, form_title FROM forms WHERE form_id=? FOR UPDATE"); $check->execute([$id]);
     $currentForm = $check->fetch(PDO::FETCH_ASSOC);
     if (!$currentForm) { throw new RuntimeException('This form cannot be edited.'); }
     $oldName = $currentForm['form_name'];
-    $currentNickname = (string)($currentForm['form_title'] ?: $oldName);
-    if (tableExists($pdo, 'users_meta')) {
-        $nicknameStmt = $pdo->prepare("SELECT value FROM users_meta WHERE `database`='forms' AND database_id=? AND `key`='form_nickname' LIMIT 1");
-        $nicknameStmt->execute([$id]);
-        $savedNickname = $nicknameStmt->fetchColumn();
-        if ($savedNickname !== false) { $currentNickname = (string)$savedNickname; }
+    if (!$hasSystemName) {
+        $currentNickname = (string)($currentForm['form_title'] ?: $oldName);
+        if (tableExists($pdo, 'users_meta')) {
+            $nicknameStmt = $pdo->prepare("SELECT value FROM users_meta WHERE `database`='forms' AND database_id=? AND `key`='form_nickname' ORDER BY meta_id DESC LIMIT 1");
+            $nicknameStmt->execute([$id]);
+            $savedNickname = $nicknameStmt->fetchColumn();
+            if ($savedNickname !== false) { $currentNickname = (string)$savedNickname; }
+        }
+        if ($nickname === $currentNickname) { $variable = $oldName; }
     }
-    if ($nickname === $currentNickname) { $variable = $oldName; }
+    if (!tableExists($pdo, 'users_meta')) { throw new RuntimeException('Form settings cannot be saved because the users_meta table is missing.'); }
     $collision = $pdo->prepare('SELECT form_id FROM forms WHERE form_name=? AND form_id<>?'); $collision->execute([$variable, $id]);
     if ($collision->fetchColumn()) { throw new RuntimeException('That form variable is already in use. Choose a different nickname.'); }
 
-    $stmt = $pdo->prepare("UPDATE forms SET form_name=?, form_title=?, form_desc=?, short_code=?, form_action='post', form_table='', table_index='', form_class='form-control', form_layout='bootstrapvertical', form_action_type='widget', form_action_div='' WHERE form_id=?");
-    $stmt->execute([$variable, $title ?: $nickname, $description, '[form=' . $variable . ']', $id]);
+    $stmt = $pdo->prepare("UPDATE forms SET form_name=?, form_title=?, form_desc=?, short_code=?, form_url=?, form_table=?, table_index=?, form_email_on=?, email_template=?, email_admin=?, email_template_admin=?, form_email_recipient=?, form_class=?, form_style=?, form_element_id=?, form_action_div=?, form_action='post', form_layout='bootstrapvertical', form_action_type='widget' WHERE form_id=?");
+    $stmt->execute([
+        $variable, $title ?: $nickname, $description, '[form=' . $variable . ']',
+        $formSettings['saveActionUrl'], $formSettings['databaseTable'], $formSettings['primaryKey'],
+        $formSettings['userNotification'] ? 1 : 0, $formSettings['userEmailTemplate'],
+        $formSettings['adminNotification'] ? 1 : 0, $formSettings['adminEmailTemplate'],
+        $formSettings['adminEmails'], $formSettings['formCssClasses'], $formSettings['formInlineStyles'],
+        $formSettings['formElementId'], $formSettings['replaceAfterSubmit'], $id,
+    ]);
     $pdo->prepare('DELETE FROM form_fields WHERE form_name=?')->execute([$oldName]);
     if ($oldName !== $variable) { $pdo->prepare('DELETE FROM form_fields WHERE form_name=?')->execute([$variable]); }
 
@@ -71,13 +111,13 @@ try {
         if ($fieldName === '' && !in_array($type, $nonInput, true)) { $fieldName = 'field_' . ($index + 1); }
         $options = $field['options'] ?? '';
         if (is_array($options)) { $options = implode("\n", $options); }
-        $settings = is_array($field['settings'] ?? null) ? $field['settings'] : [];
+        $fieldSettings = is_array($field['settings'] ?? null) ? $field['settings'] : [];
         $meta = [
-            'adminOnly' => !empty($settings['adminOnly']),
-            'altInput' => (string)($settings['altInput'] ?? ''),
-            'altDisplay' => (string)($settings['altDisplay'] ?? ''),
-            'altEmail' => (string)($settings['altEmail'] ?? ''),
-            'altTable' => (string)($settings['altTable'] ?? ''),
+            'adminOnly' => !empty($fieldSettings['adminOnly']),
+            'altInput' => (string)($fieldSettings['altInput'] ?? ''),
+            'altDisplay' => (string)($fieldSettings['altDisplay'] ?? ''),
+            'altEmail' => (string)($fieldSettings['altEmail'] ?? ''),
+            'altTable' => (string)($fieldSettings['altTable'] ?? ''),
         ];
         $insert->execute([
             $variable, $label, $fieldName,
@@ -86,23 +126,22 @@ try {
             (string)($field['help'] ?? ''), (string)($field['description'] ?? ''), (string)($field['placeholder'] ?? ''),
             !empty($field['required']) ? 1 : 0, (string)$options,
             (string)($field['inputClass'] ?? ''), (string)($field['displayClass'] ?? ''), (string)($field['defaultValue'] ?? ''),
-            $flag($settings, 'displayView', true), $flag($settings, 'inputView', true),
-            $flag($settings, 'tableView', true),          // field_grid_view   = Table View
-            $flag($settings, 'includeEmails', true),
+            $flag($fieldSettings, 'displayView', true), $flag($fieldSettings, 'inputView', true),
+            $flag($fieldSettings, 'tableView', true),          // field_grid_view   = Table View
+            $flag($fieldSettings, 'includeEmails', true),
             '',
-            $flag($settings, 'leadPreviews', false),      // field_search_view = Lead Previews
+            $flag($fieldSettings, 'leadPreviews', false),      // field_search_view = Lead Previews
             substr((string)($field['outerId'] ?? ''), 0, 50), '', '',
             json_encode($meta, JSON_UNESCAPED_UNICODE),
         ]);
     }
 
-    if (tableExists($pdo, 'users_meta')) {
-        $pdo->prepare("DELETE FROM users_meta WHERE `database`='forms' AND database_id=? AND `key` IN ('form_nickname','form_status')")->execute([$id]);
-        $meta = $pdo->prepare("INSERT INTO users_meta (`database`,database_id,`key`,`value`,date_added) VALUES ('forms',?,?,?,?)");
-        $now = date('YmdHis');
-        $meta->execute([$id, 'form_nickname', $nickname, $now]);
-        $meta->execute([$id, 'form_status', 'enabled', $now]);
-    }
+    $pdo->prepare("DELETE FROM users_meta WHERE `database`='forms' AND database_id=? AND `key` IN ('form_nickname','form_status','form_settings')")->execute([$id]);
+    $meta = $pdo->prepare("INSERT INTO users_meta (`database`,database_id,`key`,`value`,date_added) VALUES ('forms',?,?,?,?)");
+    $now = date('YmdHis');
+    $meta->execute([$id, 'form_nickname', $nickname, $now]);
+    $meta->execute([$id, 'form_status', 'enabled', $now]);
+    $meta->execute([$id, 'form_settings', json_encode($formSettings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), $now]);
     $pdo->commit();
 
     // Return what the database now holds so the preview shows the stored form.

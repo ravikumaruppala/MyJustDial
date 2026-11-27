@@ -11,7 +11,7 @@ $flashMessage = getFlash();
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title><?= e($pageTitle) ?> | MyJustDial</title>
-    <link rel="icon" type="image/svg+xml" href="<?= e($config['base_url']) ?>/assets/images/myjustdial-logo.svg">
+    <link rel="icon" type="image/svg+xml" href="<?= e($config['base_url']) ?>/assets/images/admin-favicon.svg?v=1">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap">
@@ -33,8 +33,15 @@ $flashMessage = getFlash();
                     <div class="top-search-wrap"><input class="top-search" placeholder="Search Website..." aria-label="Search website"><i class="fa fa-search"></i></div>
                 </div>
                 <div class="topbar-right"><a class="quick-create" href="<?= e($config['base_url']) ?>/admin/toolbox/form-manager/create.php"><i class="fa fa-magic"></i>Quick Create<i class="fa fa-angle-down"></i></a><a class="visit-site" href="<?= e($config['base_url']) ?>/admin/visit-website.php" target="_blank" rel="noopener">Visit Website<i class="fa fa-external-link"></i></a>
-                    <div class="account-menu"><button class="account-toggle" type="button" data-menu-toggle="account"><i class="fa fa-user-circle-o"></i>My Account<i class="fa fa-angle-down"></i></button>
-                        <div class="small-dropdown" data-menu="account"><a href="<?= e($config['base_url']) ?>/admin/logout.php">Log Out</a></div>
+                    <div class="account-menu"><button class="account-toggle" type="button" data-menu-toggle="account" aria-expanded="false"><i class="fa fa-user-circle-o"></i>My Account<i class="fa fa-angle-down"></i></button>
+                        <div class="small-dropdown account-dropdown" data-menu="account">
+                            <div class="account-identity"><i class="fa fa-user-circle-o"></i><span>Signed in as<strong><?= e($_SESSION['admin_email'] ?? $_SESSION['admin_name'] ?? 'Administrator') ?></strong></span></div>
+                            <a href="<?= e($config['base_url']) ?>/admin/dashboard.php"><i class="fa fa-th-large"></i>View My Websites</a>
+                            <div class="account-option-disabled" title="Ticket management is not configured"><i class="fa fa-life-ring"></i>View My Tickets</div>
+                            <div class="account-option-disabled" title="Ticket management is not configured"><i class="fa fa-plus-circle"></i>Create New Ticket</div>
+                            <div class="account-option-disabled" title="Referral program is not configured"><i class="fa fa-gift"></i>Refer Friends &amp; Earn 50%</div>
+                            <a href="<?= e($config['base_url']) ?>/admin/logout.php"><i class="fa fa-sign-out"></i>Sign Out</a>
+                        </div>
                     </div>
                 </div>
             </header>

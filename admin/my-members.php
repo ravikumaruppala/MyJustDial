@@ -3,19 +3,22 @@ require __DIR__ . '/../includes/bootstrap.php';
 require __DIR__ . '/../includes/auth.php';
 $pageTitle='Search Members';$activeMenu='members';$pageClass='my-members-page';
 $search=trim((string)($_GET['q']??''));$planFilter=(int)($_GET['plan']??0);
-$statusFilter=(string)($_GET['status']??'');$categoryFilter=(int)($_GET['category']??0);
+$statusFilter=(string)($_GET['status']??'');$categoryFilter=(int)($_GET['category']??0);$subFilter=(int)($_GET['sub']??0);$subsubFilter=(int)($_GET['subsub']??0);
 $cityFilter=trim((string)($_GET['location']??''));$from=trim((string)($_GET['from']??''));$to=trim((string)($_GET['to']??''));
 $where=[];$params=[];
 if($search!==''){$where[]="(u.user_id=? OR u.first_name LIKE ? OR u.last_name LIKE ? OR u.email LIKE ? OR u.company LIKE ?)";$like='%'.$search.'%';$params[]=ctype_digit($search)?(int)$search:0;array_push($params,$like,$like,$like,$like);}
 if($planFilter>0){$where[]='u.subscription_id=?';$params[]=$planFilter;}
 if($statusFilter==='active')$where[]='u.active=2';elseif($statusFilter==='inactive')$where[]='u.active<>2';
 if($categoryFilter>0){$where[]='u.profession_id=?';$params[]=$categoryFilter;}
+if($subFilter>0){$where[]='EXISTS (SELECT 1 FROM rel_services rs JOIN list_services svc ON svc.service_id=rs.service_id WHERE rs.user_id=u.user_id AND (rs.service_id=? OR svc.master_id=?))';$params[]=$subFilter;$params[]=$subFilter;}
+if($subsubFilter>0){$where[]='EXISTS (SELECT 1 FROM rel_services rs2 WHERE rs2.user_id=u.user_id AND rs2.service_id=?)';$params[]=$subsubFilter;}
 if($cityFilter!==''){$where[]='(u.city LIKE ? OR u.state_ln LIKE ? OR u.zip_code LIKE ?)';$like='%'.$cityFilter.'%';array_push($params,$like,$like,$like);}
 if($from!==''){$where[]='u.signup_date>=?';$params[]=preg_replace('/[^0-9]/','',$from).'000000';}
 if($to!==''){$where[]='u.signup_date<=?';$params[]=preg_replace('/[^0-9]/','',$to).'235959';}
 $whereSql=$where?' WHERE '.implode(' AND ',$where):'';
 $plans=tableExists($pdo,'subscription_types')?$pdo->query('SELECT subscription_id,subscription_name,monthly_amount FROM subscription_types ORDER BY subscription_id')->fetchAll():[];
 $categories=tableExists($pdo,'list_professions')?$pdo->query('SELECT profession_id,name FROM list_professions ORDER BY sort_order,name')->fetchAll():[];
+$serviceCategories=tableExists($pdo,'list_services')?$pdo->query('SELECT service_id,name,profession_id,master_id FROM list_services ORDER BY sort_order,name')->fetchAll():[];
 $q=$pdo->prepare('SELECT COUNT(*) FROM users_data u'.$whereSql);$q->execute($params);$total=(int)$q->fetchColumn();
 $page=max(1,(int)($_GET['page']??1));$perPage=20;$offset=($page-1)*$perPage;
 $sort=(string)($_GET['sort']??'newest');$order=$sort==='oldest'?'ASC':($sort==='name'?'ASC':'DESC');$orderBy=$sort==='name'?'u.first_name ASC, u.last_name ASC':'u.user_id '.$order;
@@ -37,12 +40,12 @@ require __DIR__ . '/../includes/header.php';
     <div class="member-filter-grid">
       <input name="q" value="<?=e($search)?>" placeholder="Search Name, ID, URL or Company">
       <select name="plan"><option value="0">Membership Plan</option><?php foreach($plans as $pl):?><option value="<?= (int)$pl['subscription_id'] ?>" <?=$planFilter===(int)$pl['subscription_id']?'selected':''?>><?=e($pl['subscription_name'])?></option><?php endforeach?></select>
-      <select name="category"><option value="0">Select a Top-Level Category</option><?php foreach($categories as $cat):?><option value="<?= (int)$cat['profession_id'] ?>" <?=$categoryFilter===(int)$cat['profession_id']?'selected':''?>><?=e($cat['name'])?></option><?php endforeach?></select>
+      <select name="category" id="adminCategory"><option value="0">Select a Top-Level Category</option><?php foreach($categories as $cat):?><option value="<?= (int)$cat['profession_id'] ?>" <?=$categoryFilter===(int)$cat['profession_id']?'selected':''?>><?=e($cat['name'])?></option><?php endforeach?></select>
       <input type="date" name="from" value="<?=e($from)?>" aria-label="Joined Date Range">
       <input name="email" placeholder="Search email address" disabled>
       <select name="status"><option value="">Account Status</option><option value="active" <?=$statusFilter==='active'?'selected':''?>>Active</option><option value="inactive" <?=$statusFilter==='inactive'?'selected':''?>>Inactive</option></select>
-      <select disabled><option>Select a Sub Category</option></select><input type="date" name="to" value="<?=e($to)?>" aria-label="Joined through">
-      <select disabled><option>Verified Status</option></select><select disabled><option>Transaction Types</option></select><select disabled><option>Select a Sub-Sub Category</option></select><select disabled><option>Joined Via</option></select>
+      <select name="sub" id="adminSub"><option value="0">Select a Sub Category</option><?php foreach($serviceCategories as $cat):if((int)$cat['master_id']!==0)continue;?><option value="<?= (int)$cat['service_id']?>" data-profession="<?= (int)$cat['profession_id']?>" <?=$subFilter===(int)$cat['service_id']?'selected':''?>><?=e($cat['name'])?></option><?php endforeach?></select><input type="date" name="to" value="<?=e($to)?>" aria-label="Joined through">
+      <select disabled><option>Verified Status</option></select><select disabled><option>Transaction Types</option></select><select name="subsub" id="adminSubSub"><option value="0">Select a Sub-Sub Category</option><?php foreach($serviceCategories as $cat):if((int)$cat['master_id']<=0)continue;?><option value="<?= (int)$cat['service_id']?>" data-parent="<?= (int)$cat['master_id']?>" <?=$subsubFilter===(int)$cat['service_id']?'selected':''?>><?=e($cat['name'])?></option><?php endforeach?></select><select disabled><option>Joined Via</option></select>
       <input name="location" value="<?=e($cityFilter)?>" placeholder="Search Location"><select disabled><option>Member Type</option></select><select disabled><option>Forms Submitted</option></select><select disabled><option>Forms Not Submitted</option></select>
       <select disabled><option>User IP Country</option></select><input disabled placeholder="User IP"><select disabled><option>Find Duplicates</option></select><select disabled><option>Member Tags</option></select>
       <select disabled><option>Profile Images</option></select><button type="submit" style="grid-column:span 3;border:0;border-radius:5px;background:#286bd6;color:#fff;font-weight:700">Search Members</button>
@@ -59,7 +62,7 @@ require __DIR__ . '/../includes/header.php';
       <td><div class="member-avatar"><?php if(!empty($m['photo_file'])):?><img src="<?=e($config['base_url'])?>/website/<?=e(ltrim($m['photo_file'],'/'))?>" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%"><?php else:?><i class="fa fa-user"></i><?php endif?></div><div style="text-align:center"><span class="member-state <?=((int)$m['active']===2?'':'inactive')?>"><?=((int)$m['active']===2?'Active':'Inactive')?></span></div></td>
       <td><div class="member-action-wrap"><button type="button" class="member-action" aria-expanded="false">Actions <i class="fa fa-caret-down"></i></button><div class="member-action-menu">
         <a href="member-action.php?action=details&id=<?=$id?>">Account Details</a><a href="<?=e($config['base_url'])?>/website/search.php?listing=<?=$id?>" target="_blank">View Live Profile</a>
-        <a href="member-action.php?action=quick-edit&id=<?=$id?>">Quick Edit</a><a href="<?=e($config['base_url'])?>/admin/login-as-member.php?id=<?=$id?>&token=<?=e(csrfToken())?>" target="_blank" rel="noopener">Login as Member</a>
+        <a href="member-action.php?action=quick-edit&id=<?=$id?>">Quick Edit</a><a href="member-action.php?action=categories&id=<?=$id?>">Manage Categories</a><a href="<?=e($config['base_url'])?>/admin/login-as-member.php?id=<?=$id?>&token=<?=e(csrfToken())?>" target="_blank" rel="noopener">Login as Member</a>
         <a href="mailto:<?=e($m['email'])?>">Compose Email</a><a href="member-action.php?action=payments&id=<?=$id?>">Payment History</a>
         <a href="member-action.php?action=billing&id=<?=$id?>">Update Credit Card</a><a href="member-action.php?action=password&id=<?=$id?>">Change Password</a>
         <a class="danger" href="member-action.php?action=delete&id=<?=$id?>">Delete Account</a><a href="member-action.php?action=clone&id=<?=$id?>">Clone Account</a>

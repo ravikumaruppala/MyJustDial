@@ -24,18 +24,21 @@ $pdo->beginTransaction();
 try{
     $find=$pdo->prepare('SELECT widget_id FROM data_widgets WHERE short_code=? OR widget_name=? ORDER BY (short_code=?) DESC,widget_id LIMIT 1');
     foreach($customRows as $row){
-        $find->execute([$row['short_code'],$row['widget_name'],$row['short_code']]);
+        $oldShortCode=(string)$row['short_code'];
+        $shortCode='[widget='.widget_shortcode_token((string)$row['widget_name']).']';
+        $find->execute([$oldShortCode,$row['widget_name'],$oldShortCode]);
         $widgetId=$find->fetchColumn();
         if($widgetId===false){
             $widgetId=insert_data_widget(
-                $pdo,(string)$row['widget_name'],(string)$row['short_code'],(string)$row['widget_type'],
+                $pdo,(string)$row['widget_name'],$shortCode,(string)$row['widget_type'],
                 (string)$row['html_code'],(string)$row['css_code'],(string)$row['js_code'],'custom',
                 $row['widget_status']==='disabled'?'disabled':'enabled'
             );
         }else{
             $widgetId=(int)$widgetId;
+            if($oldShortCode!==$shortCode)add_widget_shortcode_alias($pdo,$widgetId,$oldShortCode);
             update_data_widget(
-                $pdo,$widgetId,(string)$row['widget_name'],(string)$row['short_code'],(string)$row['widget_type'],
+                $pdo,$widgetId,(string)$row['widget_name'],$shortCode,(string)$row['widget_type'],
                 (string)$row['html_code'],(string)$row['css_code'],(string)$row['js_code']
             );
             set_widget_manager_meta($pdo,$widgetId,WIDGET_MANAGER_KIND_META,'custom');

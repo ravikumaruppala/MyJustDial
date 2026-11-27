@@ -109,17 +109,83 @@ function render_form(string $name, array $opts = []): string {
         $photoQuery = $pdo->prepare('SELECT type,file FROM users_photo WHERE user_id=? ORDER BY photo_id DESC');
         $photoQuery->execute([(int)$opts['member_id']]);
         foreach ($photoQuery->fetchAll() as $photoRow) {
-            if (($photoRow['type'] === 'photo' && $memberPhotos['photo'] === '') || ($photoRow['type'] === 'logo' && $memberPhotos['logo'] === '')) $memberPhotos[$photoRow['type']] = (string)$photoRow['file'];
+                if (($photoRow['type'] === 'photo' && $memberPhotos['photo'] === '') || ($photoRow['type'] === 'logo' && $memberPhotos['logo'] === '')) $memberPhotos[$photoRow['type']] = (string)$photoRow['file'];
         }
+    }
+    if (!empty($opts['member_id'])) {
+        if ($memberPhotos['photo'] === '') $memberPhotos['photo'] = (string)($memberValues['profile_photo'] ?? '');
+        if ($memberPhotos['logo'] === '') $memberPhotos['logo'] = (string)($memberValues['company_logo'] ?? '');
     }
     $hasSubmit = false;
     $body = '';
+    $captchaRendered = false;
+    if ($form['name'] === 'listing_additional_details_form' && !empty($opts['member_id']) && tableExists($pdo, 'list_services')) {
+        $memberId = (int)$opts['member_id'];
+        $professionId = (int)($memberRow['profession_id'] ?? 0);
+        $services = [];
+        if ($professionId > 0) {
+            $serviceQuery = $pdo->prepare('SELECT service_id,name,master_id FROM list_services WHERE profession_id=? ORDER BY sort_order,name');
+            $serviceQuery->execute([$professionId]); $services = $serviceQuery->fetchAll(PDO::FETCH_ASSOC);
+        }
+        $selected = [];
+        $serviceNames = [];
+        if ($services && tableExists($pdo, 'rel_services')) {
+            $selectedQuery = $pdo->prepare('SELECT service_id FROM rel_services WHERE user_id=?');
+            $selectedQuery->execute([$memberId]); $selected = array_map('intval', $selectedQuery->fetchAll(PDO::FETCH_COLUMN));
+        }
+        foreach ($services as $service) {
+            $serviceId = (int)$service['service_id'];
+            $serviceNames[$serviceId] = (string)$service['name'];
+        }
+        $selected = array_values(array_filter($selected, static function ($serviceId) use ($serviceNames) { return isset($serviceNames[$serviceId]); }));
+        $selectedCount = count($selected);
+        $children = [];
+        foreach ($services as $service) if ((int)$service['master_id'] > 0) $children[(int)$service['master_id']][] = $service;
+        $body .= '<div class="member-service-picker"><div class="member-service-title"><strong>Select <span class="member-service-title-count">' . $selectedCount . '</span> Select Category You Specialize In</strong><input type="search" class="member-service-search" placeholder="Search By Keyword" aria-label="Search categories"></div><div class="member-service-options">';
+        foreach ($services as $service) {
+            if ((int)$service['master_id'] !== 0) continue;
+            $sid = (int)$service['service_id'];
+            $body .= '<div class="member-service-group"><label class="member-service-parent"><span>' . e((string)$service['name']) . '</span>' . (!empty($children[$sid]) ? '<button type="button" class="member-service-expand" aria-expanded="false" aria-label="Show subcategories">&#9662;</button>' : '') . '</label>';
+            if (!empty($children[$sid])) {
+                $body .= '<div class="member-service-children" hidden>';
+                foreach ($children[$sid] as $child) $body .= '<label><input type="checkbox" name="mjd_service_ids[]" value="' . (int)$child['service_id'] . '"' . (in_array((int)$child['service_id'], $selected, true) ? ' checked' : '') . '> ' . e((string)$child['name']) . '</label>';
+                $body .= '</div>';
+            } else {
+                $body .= '<label class="member-service-leaf"><input type="checkbox" name="mjd_service_ids[]" value="' . $sid . '"' . (in_array($sid, $selected, true) ? ' checked' : '') . '> ' . e((string)$service['name']) . '</label>';
+            }
+            $body .= '</div>';
+        }
+        $body .= '</div><div class="member-service-summary"><div class="member-service-count">You Are Listed In <strong>' . $selectedCount . '</strong> Select Category</div><div class="member-service-selected">';
+        foreach ($selected as $serviceId) {
+            $body .= '<span class="member-service-chip" data-service-id="' . $serviceId . '">' . e($serviceNames[$serviceId]) . '<button type="button" aria-label="Remove ' . e($serviceNames[$serviceId]) . '">&times;</button></span>';
+        }
+        $body .= '</div></div></div>';
+        $body .= '<h2 class="member-listing-subtitle">Share More Details</h2>';
+    }
+    $reviewRatingsHeader = false;
     foreach ($form['fields'] as $field) {
         if ($field['type'] === 'submit') { $hasSubmit = true; }
+        // A form may contain legacy duplicate CAPTCHA entries. Render only one.
+        if ($field['type'] === 'captcha') {
+            if ($captchaRendered) continue;
+            $captchaRendered = true;
+        }
         if ($phpTemplate !== '' && (($field['type'] === 'file' && in_array($field['name'], ['profile_photo','company_logo'], true)) || $field['name'] === 'photo_upload_section' || $field['name'] === 'photo_format_notice')) continue;
+        if ($form['name'] === 'member_login' && $field['type'] === 'submit') {
+            $body .= '<p class="mjd-login-forgot"><a href="' . e(site_url('member-forgot-password.php')) . '">Forgot Password? Click to Reset Password</a></p>';
+        }
+        if ($form['name'] === 'member_review_form' && strpos((string)$field['name'], 'rating_') === 0 && !$reviewRatingsHeader) {
+            $body .= '<div class="mjd-review-rating-heading"><strong>Rate Your Experience (5 is Best)</strong><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></div>';
+            $reviewRatingsHeader = true;
+        }
         $body .= render_field($pdo, $form, $field, $old, $errors);
     }
-    if (!$hasSubmit) { $body .= '<div class="mjd-field mjd-submit"><button type="submit" class="mjd-submit-btn">Submit</button></div>'; }
+    if (!$hasSubmit) {
+        if ($form['name'] === 'member_login') {
+            $body .= '<p class="mjd-login-forgot"><a href="' . e(site_url('member-forgot-password.php')) . '">Forgot Password? Click to Reset Password</a></p>';
+        }
+        $body .= '<div class="mjd-field mjd-submit"><button type="submit" class="mjd-submit-btn">Submit</button></div>';
+    }
 
     $id = 'mjd-' . $form['name'];
     $html  = '<form class="mjd-form" id="' . e($id) . '" method="post" action="' . e(site_url('form-submit.php')) . '"'
@@ -130,17 +196,29 @@ function render_form(string $name, array $opts = []): string {
     if (!empty($opts['member_id'])) {
         $html .= '<input type="hidden" name="mjd_ctx_member" value="' . (int)$opts['member_id'] . '">';
     }
+    if ($form['name'] === 'listing_additional_details_form') $html .= '<input type="hidden" name="mjd_service_selection_present" value="1">';
     if (!empty($opts['reset_token'])) {
         $html .= '<input type="hidden" name="mjd_reset_token" value="' . e((string)$opts['reset_token']) . '">';
     }
     if (!empty($opts['plan']) && plan_by_key((string)$opts['plan']) !== null) {
         $html .= '<input type="hidden" name="mjd_ctx_plan" value="' . e((string)$opts['plan']) . '">';   // plan chosen on membership-plans.php
     }
-    // Spam trap: real visitors never see or fill this; bots usually do.
-    $html .= '<div class="mjd-hp" aria-hidden="true"><label>Leave this field empty<input type="text" name="mjd_hp" tabindex="-1" autocomplete="off"></label></div>';
+    // Contact forms may trigger browser autofill in this off-screen field, which
+    // used to silently discard real messages. Their CAPTCHA field is managed by
+    // the administrator, so only other forms receive the hidden spam trap.
+    if (!in_array(strtolower((string)$form['name']), ['contact_form', 'contact_us', 'contact_us_form', 'member_message_form'], true)) {
+        $html .= '<div class="mjd-hp" aria-hidden="true"><label>Leave this field empty<input type="text" name="mjd_hp" tabindex="-1" autocomplete="off"></label></div>';
+    }
 
     $cls = !empty($flash['ok']) ? 'mjd-form-msg is-success' : (!empty($flash['message']) ? 'mjd-form-msg is-error' : 'mjd-form-msg');
     $html .= '<div class="' . $cls . '" role="alert">' . e((string)($flash['message'] ?? '')) . '</div>';
+    if ($captchaRendered && strpos($body, 'mjd-recaptcha') !== false) {
+        $captcha = recaptcha_settings();
+        $src = ($captcha['version'] === 'v3')
+            ? 'https://www.google.com/recaptcha/api.js?render=' . rawurlencode((string)$captcha['site_key'])
+            : 'https://www.google.com/recaptcha/api.js';
+        $html = '<script src="' . e($src) . '" async defer></script>' . $html;
+    }
     return $html . $body . '</form>';
 }
 
@@ -168,8 +246,12 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
         case 'help_alert':
             return '<div class="mjd-alert">' . e($f['description'] !== '' ? $f['description'] : strip_tags($label)) . '</div>';
         case 'captcha':
-            // No reCAPTCHA keys are configured, so this is a static "I'm not a robot" box (not verified).
-            return '<div class="mjd-field"><label class="mjd-check"><input type="checkbox" disabled> I\'m not a robot</label></div>';
+            $captcha = recaptcha_settings();
+            if (trim((string)($captcha['site_key'] ?? '')) === '' || trim((string)($captcha['secret_key'] ?? '')) === '') return '';
+            if ($captcha['version'] === 'v3') {
+                return '<div class="mjd-field mjd-recaptcha-v3" data-sitekey="' . e((string)$captcha['site_key']) . '"><input type="hidden" name="g-recaptcha-response" value=""><div class="mjd-error" data-for="g-recaptcha-response"></div></div>';
+            }
+            return '<div class="mjd-field mjd-recaptcha"><div class="g-recaptcha" data-sitekey="' . e((string)$captcha['site_key']) . '"></div><div class="mjd-error" data-for="g-recaptcha-response"></div></div>';
         case 'html':
             $templateName = form_php_template_name((string)$label);
             $content = $templateName !== '' ? $label : ($f['description'] !== '' ? $f['description'] : $label);
@@ -179,13 +261,21 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
             if ($templateName !== '') {
                 $memberId = (int)($_POST['mjd_ctx_member'] ?? $_SESSION['member_id'] ?? 0);
                 $photos = ['photo' => '', 'logo' => ''];
+                if ($memberId > 0 && tableExists($pdo, 'users_meta')) {
+                    $meta = $pdo->prepare("SELECT `key`,`value` FROM users_meta WHERE `database`='users_data' AND database_id=? AND `key` IN ('profile_photo','company_logo') ORDER BY meta_id DESC");
+                    $meta->execute([$memberId]);
+                    foreach ($meta->fetchAll(PDO::FETCH_ASSOC) as $image) {
+                        $key = $image['key'] === 'company_logo' ? 'logo' : 'photo';
+                        if ($photos[$key] === '') $photos[$key] = (string)$image['value'];
+                    }
+                }
                 if ($memberId > 0 && tableExists($pdo, 'users_photo')) {
                     $q = $pdo->prepare('SELECT type,file FROM users_photo WHERE user_id=? ORDER BY photo_id DESC'); $q->execute([$memberId]);
                     foreach ($q->fetchAll() as $r) if (($r['type'] === 'photo' && $photos['photo'] === '') || ($r['type'] === 'logo' && $photos['logo'] === '')) $photos[$r['type']] = (string)$r['file'];
                 }
                 return render_form_php_template($templateName, ['mjd_member_photos' => $photos, 'mjd_member_id' => $memberId, 'mjd_form_errors' => $errors]);
             }
-            if (preg_match('/^\s*\[widget=([A-Za-z0-9_\-]+)\]/i', $content, $widgetMatch)) {
+            if (preg_match('/^\s*\[widget=([^\]\r\n]+)\]/i', $content, $widgetMatch)) {
                 return render_database_widget($pdo, $widgetMatch[1]);
             }
             // The default "Form Title" placeholder (field name "title") becomes the form's heading.
@@ -210,7 +300,7 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
     switch ($type) {
         case 'textarea':
         case 'richtext': case 'richtext_image': case 'richtext_elements': case 'richtext_media':
-            $control = '<textarea class="' . e($class) . '" rows="4"' . $attrs . '>' . e((string)$value) . '</textarea>';
+            $control = '<textarea class="' . e($class) . '" rows="' . ($form['name'] === 'member_review_form' && $name === 'review_description' ? '8' : '4') . '"' . $attrs . '>' . e((string)$value) . '</textarea>';
             break;
         case 'select': case 'country': case 'state': case 'top_category': case 'years':
             $control = '<select class="' . e($class) . '"' . $attrs . '><option value="">' . e($f['placeholder'] !== '' ? $f['placeholder'] : 'Select') . '</option>';
@@ -263,6 +353,9 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
 
     $html  = '<div class="mjd-field mjd-type-' . e($type) . ' ' . e($f['displayClass']) . '"' . ($f['outerId'] !== '' ? ' id="' . e($f['outerId']) . '"' : '') . ' data-field="' . e($name) . '">';
     $html .= '<label class="mjd-label" for="' . e($id) . '">' . ($req ? '<span class="mjd-star">*</span> ' : '') . e(strip_tags($label)) . '</label>';
+    if ($form['name'] === 'member_review_form' && $name === 'review_description') {
+        $control = '<div class="mjd-review-text-wrap">' . $control . '<div class="mjd-review-text-counter">Words : <span data-word-count>0</span>　 Characters : <span data-char-count>0</span></div></div>';
+    }
     $html .= $control;
     if ($f['help'] !== '') { $html .= '<small class="mjd-help">' . e($f['help']) . '</small>'; }
     $html .= '<div class="mjd-error" data-for="' . e($name) . '">' . e((string)($errors[$name] ?? '')) . '</div>';

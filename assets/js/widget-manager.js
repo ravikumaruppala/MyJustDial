@@ -334,6 +334,7 @@
   var previewModal = document.getElementById('wmPreviewModal');
   var previewSource = { html: '', css: '', javascript: '' };
   var previewKind = 'html';
+  var previewRenderVersion = 0;
   function setPreviewSource(source) {
     previewSource = {
       html: formatWidgetSource(source.html || '', 'html'),
@@ -372,14 +373,18 @@
     function expandShortcodes(html, depth) {
       if (depth > 8) return Promise.resolve(html);
       var matches = [];
-      var pattern = /\[widget=([A-Za-z0-9_-]+)\]/g;
+      var pattern = /\[widget=([^\]\r\n]+)\]/g;
       var match;
-      while ((match = pattern.exec(String(html || ''))) !== null) matches.push(match);
+      while ((match = pattern.exec(String(html || ''))) !== null) {
+        match[1] = match[1].trim();
+        if (match[1]) matches.push(match);
+      }
       if (!matches.length) return Promise.resolve(String(html || ''));
       var unique = {};
       matches.forEach(function (item) { unique[item[1]] = true; });
       return Promise.all(Object.keys(unique).map(function (name) {
-        return fetch(window.MJD_WIDGET_SOURCE_URL + '?name=' + encodeURIComponent(name), { headers: { 'Accept': 'application/json' } })
+        var sourceUrl = window.MJD_WIDGET_SOURCE_URL + '?name=' + encodeURIComponent(name) + '&_mjd_preview=' + Date.now();
+        return fetch(sourceUrl, { headers: { 'Accept': 'application/json' } })
           .then(function (response) { return response.ok ? response.json() : null; })
           .then(function (nested) {
             if (!nested || !nested.ok) return '';
@@ -396,14 +401,16 @@
       })).then(function (resolved) {
         var replacements = {};
         resolved.forEach(function (item) { replacements[item[0]] = item[1]; });
-        return String(html || '').replace(/\[widget=([A-Za-z0-9_-]+)\]/g, function (shortcode, name) {
-          return replacements[name] || '';
+        return String(html || '').replace(/\[widget=([^\]\r\n]+)\]/g, function (shortcode, name) {
+          return replacements[name.trim()] || '';
         });
       });
     }
+    var renderVersion = ++previewRenderVersion;
     var css = stripTag(source.css, 'style');
     var javascript = scriptContent(source.javascript);
     expandShortcodes(source.html || '', 0).then(function (html) {
+      if (renderVersion !== previewRenderVersion) return;
       var allCss = css + (cssChunks.length ? '\n' + cssChunks.join('\n') : '');
       var allJs = javascript + (jsChunks.length ? '\n' + jsChunks.join('\n') : '');
       frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8">' +
@@ -717,6 +724,30 @@
       if (createCodeMirror) { createCodeMirror.focus(); createCodeMirror.execCommand('redo'); }
       else { createEditor.focus(); document.execCommand('redo'); }
     });
+    var createSearchTerm = '';
+    var createSearchFrom = 0;
+    document.getElementById('wmCreateFind').addEventListener('click', function () {
+      var term = window.prompt('Find in code', createSearchTerm);
+      if (term === null || !term) return;
+      var code = currentCreateCode();
+      var start = term === createSearchTerm ? createSearchFrom : 0;
+      var index = code.indexOf(term, start);
+      if (index < 0 && start > 0) index = code.indexOf(term);
+      if (index < 0) {
+        showToast('No matches found.');
+        return;
+      }
+      createSearchTerm = term;
+      createSearchFrom = index + term.length;
+      if (createCodeMirror) {
+        createCodeMirror.setSelection(createCodeMirror.posFromIndex(index), createCodeMirror.posFromIndex(index + term.length));
+        createCodeMirror.scrollIntoView();
+        createCodeMirror.focus();
+      } else {
+        createEditor.focus();
+        createEditor.setSelectionRange(index, index + term.length);
+      }
+    });
     var createDarkTheme = false;
     document.getElementById('wmCreateTheme').addEventListener('click', function () {
       createDarkTheme = !createDarkTheme;
@@ -755,15 +786,8 @@
     document.addEventListener('fullscreenchange', function () {
       if (createCodeMirror && createModal.classList.contains('is-open')) window.setTimeout(function () { createCodeMirror.refresh(); }, 100);
     });
-    createForm.addEventListener('submit', function (event) {
+    createForm.addEventListener('submit', function () {
       syncCreateCode();
-      var name = document.getElementById('wmCreateName').value.trim();
-      if (!name) {
-        event.preventDefault();
-        document.getElementById('wmCreateName').focus();
-      } else {
-        document.getElementById('wmCreateName').value = name;
-      }
     });
     if (createModal.classList.contains('is-open')) openCreateModal();
   }
@@ -1001,6 +1025,9 @@
         if (result.shortcode) shortcodeButton.setAttribute('data-code', result.shortcode);
         setTitleEditing(false);
         setDirtyState();
+        if (previewModal && previewModal.classList.contains('is-open') && previewModal.classList.contains('wm-output-preview')) {
+          renderWidgetOutput({ html: hidden.html.value, css: hidden.css.value, javascript: hidden.javascript.value });
+        }
         showToast(result.message);
       }).catch(function (error) { showToast(error.message); }).then(function () {
         saving = false;

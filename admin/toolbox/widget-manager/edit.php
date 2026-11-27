@@ -14,7 +14,7 @@ elseif(isset($_GET['default'])){
     $stmt->execute([$name,WIDGET_MANAGER_KIND_META]);$existingId=$stmt->fetchColumn();
     if($existingId!==false){$id=(int)$existingId;$widget=find_data_widget($pdo,$id);}
     else{
-        $var=strtolower(trim(preg_replace('/[^a-zA-Z0-9]+/', '_',$name),'_'));
+        $var=widget_shortcode_token($name);
         $shortCode='[widget='.$var.']';
         $html='<div class="mjd-default-widget"><h2>'.e($name).'</h2></div>';
         $id=insert_data_widget($pdo,$name,$shortCode,'Widget (Default)',$html,'','','custom');

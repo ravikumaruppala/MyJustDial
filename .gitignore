@@ -9,6 +9,9 @@
 # Database credentials
 # ==============================
 /config/config.php
+/config/mail.php
+/config/razorpay.php
+/config/recaptcha.php
 
 # ==============================
 # Uploaded files

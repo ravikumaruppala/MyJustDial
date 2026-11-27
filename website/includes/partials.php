@@ -23,10 +23,11 @@ function render_member_result(array $m): string {
     $phone = trim((string)$m['phone_number']);
     ob_start(); ?>
     <article class="result">
-        <img class="result-avatar" src="<?= e(asset_url('images/avatar.svg')) ?>" alt="" width="176" height="176">
+        <img class="result-avatar" src="<?= e(!empty($m['profile_photo']) ? (preg_match('#^https?://#i', $m['profile_photo']) ? $m['profile_photo'] : site_url($m['profile_photo'])) : (!empty($m['company_logo']) ? (preg_match('#^https?://#i', $m['company_logo']) ? $m['company_logo'] : site_url($m['company_logo'])) : asset_url('images/avatar.svg'))) ?>" alt="<?= e(member_name($m)) ?>" width="176" height="176">
         <div class="result-main">
             <h2><a href="<?= e(site_url('search.php?listing=' . $id)) ?>"><?= e(member_name($m)) ?></a></h2>
-            <?php if (trim((string)$m['company']) !== ''): ?><div class="result-company"><?= e($m['company']) ?></div><?php endif; ?>
+            <?php if (trim((string)$m['company']) !== ''): ?><div class="result-company"><?php if (!empty($m['company_logo'])): ?><img class="result-company-logo" src="<?= e(preg_match('#^https?://#i', $m['company_logo']) ? $m['company_logo'] : site_url($m['company_logo'])) ?>" alt="" loading="lazy"><?php endif; ?><?= e($m['company']) ?></div><?php endif; ?>
+            <?php if (!empty($m['category_name'])): ?><div class="result-company"><?= e($m['category_name']) ?><?php if (!empty($m['service_names'])): ?> · <?= e($m['service_names']) ?><?php endif; ?></div><?php endif; ?>
             <div class="result-loc"><i class="fa fa-map-marker"></i><?= e(member_location_long($m)) ?></div>
         </div>
         <button class="save-btn" type="button" data-save-member="<?= $id ?>" aria-pressed="false"><i class="fa fa-bookmark"></i> SAVE</button>

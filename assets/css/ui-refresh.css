@@ -93,6 +93,7 @@ body.sidebar-collapsed .collapse-sidebar:hover .nav-icon { transform: rotate(180
 .dashboard-page .website-card h3, .dashboard-page .explore-card-bd h3 { font-size: 18px; margin: 0 0 12px; }
 .dashboard-page .website-info { padding: 14px 2px 0; font-size: 14px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
 .dashboard-page .website-info > a { font-size: 14px; margin-bottom: 0; }
+.dashboard-page .website-info > a { overflow-wrap: anywhere; }
 .dashboard-page .website-info p { font-size: 14px; margin: 0; }
 .dashboard-page .website-info .fa { width: 20px; color: #7a8793; }
 .dashboard-page .plan-pill { font-size: 12.5px !important; padding: 3px 10px; }
@@ -262,3 +263,15 @@ body.lg-page { margin: 0; min-height: 100vh; background: #fbfcff; display: flex;
 
 /* icons nested inside the Explore list keep the blue icon colour (the arrow stays grey) */
 .dashboard-page .explore-card-bd > a span i { margin-left: 0; color: inherit; font-size: inherit; }
+.account-dropdown{width:260px;min-width:260px;padding:5px 0;border:1px solid #d4d7da;border-radius:12px;box-shadow:0 8px 24px #0002}
+.account-dropdown .account-identity{display:flex;align-items:center;gap:12px;padding:10px 14px 14px;border-bottom:1px solid #e2e6eb;color:#65717d;font-size:12px}
+.account-dropdown .account-identity>.fa{width:34px;height:34px;display:grid;place-items:center;flex:none;border-radius:50%;background:#f1f2f3;font-size:17px;color:#aab2ba}
+.account-dropdown .account-identity strong{display:block;color:#283747;font-size:13px;margin-top:3px}
+.account-dropdown a{display:flex;align-items:center;gap:10px;padding:10px 14px;font-size:13px}
+.account-dropdown a .fa{width:15px;color:#758392}
+.account-dropdown .account-option-disabled{display:flex;align-items:center;gap:10px;padding:10px 14px;color:#3a4651;font-size:13px;cursor:default}
+.account-dropdown .account-option-disabled .fa{width:15px;color:#89949e}
+.account-dropdown .account-option-disabled:nth-child(4){border-bottom:1px solid #d9d5ce;padding-bottom:13px;margin-bottom:5px}
+.account-dropdown .account-option-disabled:nth-child(5){border-bottom:1px solid #d9d5ce;padding-bottom:13px;margin-bottom:5px}
+.account-dropdown a:last-child{border-top:1px solid #e2e6eb;margin-top:5px;padding-top:13px}
+.account-toggle{font-size:13px;padding:6px 4px}

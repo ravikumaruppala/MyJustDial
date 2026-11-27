@@ -31,7 +31,7 @@ $base = e($config['base_url']);
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Admin Login | MyJustDial</title>
-<link rel="icon" type="image/svg+xml" href="<?= $base ?>/assets/images/myjustdial-logo.svg">
+<link rel="icon" type="image/svg+xml" href="<?= $base ?>/assets/images/admin-favicon.svg?v=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lato:wght@400;700;900&display=swap">
