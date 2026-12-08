@@ -420,6 +420,41 @@
         '<script>' + allJs + '</scr' + 'ipt></body></html>';
     });
   }
+  function renderServerWidgetPreview(source) {
+    var frame = document.getElementById('wmPreviewFrame');
+    if (!frame || !window.MJD_WIDGET_PREVIEW_URL) return;
+    // Give every request its own frame and form target. A native POST navigation
+    // avoids stale srcdoc/fetch state when the same preview is opened repeatedly.
+    var requestId = (renderServerWidgetPreview.requestId || 0) + 1;
+    renderServerWidgetPreview.requestId = requestId;
+    var freshFrame = frame.cloneNode(false);
+    freshFrame.removeAttribute('src');
+    freshFrame.removeAttribute('srcdoc');
+    freshFrame.name = 'wmWidgetPreview_' + requestId;
+    freshFrame.srcdoc = '<!doctype html><meta charset="utf-8"><p style="font:14px Arial;padding:16px">Rendering widget preview…</p>';
+    frame.parentNode.replaceChild(freshFrame, frame);
+    previewRenderVersion++;
+    var form = document.createElement('form');
+    form.method = 'post';
+    form.action = window.MJD_WIDGET_PREVIEW_URL;
+    form.target = freshFrame.name;
+    form.style.display = 'none';
+    var values = {
+      widget_id: String(window.MJD_WIDGET_ID || ''),
+      csrf_token: String(window.MJD_WIDGET_CSRF || ''),
+      html_code: String(source.html || ''),
+      css_code: String(source.css || ''),
+      javascript_code: String(source.javascript || '')
+    };
+    Object.keys(values).forEach(function (key) {
+      var input = document.createElement('input');
+      input.type = 'hidden'; input.name = key; input.value = values[key];
+      form.appendChild(input);
+    });
+    document.body.appendChild(form);
+    form.submit();
+    window.setTimeout(function () { form.remove(); }, 1000);
+  }
   function openPreview(id, name) {
     if (!previewModal) return;
     previewModal.classList.add('is-open');
@@ -682,6 +717,7 @@
       document.getElementById('wmCreateCss').value = createSource.css;
       document.getElementById('wmCreateJavascript').value = createSource.javascript;
     }
+    createForm.addEventListener('submit', syncCreateCode);
     function closeCreateModal() {
       createModal.classList.remove('is-open');
       createModal.setAttribute('aria-hidden', 'true');
@@ -760,7 +796,7 @@
     document.getElementById('wmCreateCopy').addEventListener('click', function () {
       copyText(currentCreateCode()).then(function (copied) { showToast(copied ? 'Current code copied.' : 'Unable to copy code.'); });
     });
-    document.getElementById('wmCreateFullscreen').addEventListener('click', function () {
+    document.getElementById('wmCreateFullscreen')?.addEventListener('click', function () {
       if (document.fullscreenElement === createCodeShell) {
         if (document.exitFullscreen) {
           try {
@@ -785,9 +821,6 @@
     });
     document.addEventListener('fullscreenchange', function () {
       if (createCodeMirror && createModal.classList.contains('is-open')) window.setTimeout(function () { createCodeMirror.refresh(); }, 100);
-    });
-    createForm.addEventListener('submit', function () {
-      syncCreateCode();
     });
     if (createModal.classList.contains('is-open')) openCreateModal();
   }
@@ -1066,13 +1099,14 @@
     });
     document.getElementById('wmPreviewButton').addEventListener('click', function () {
       syncCurrent();
+      clearTimeout(onEditorChange._previewTimer);
       var source = { html: hidden.html.value, css: hidden.css.value, javascript: hidden.javascript.value };
       setPreviewSource(source);
-      renderWidgetOutput(source);
       previewModal.classList.add('is-open');
       previewModal.setAttribute('aria-hidden', 'false');
       var title = document.querySelector('#wmPreviewModal .wm-preview-head p');
       if (title) title.textContent = document.querySelector('.wm-edit-heading h1').textContent.trim();
+      renderServerWidgetPreview(source);
     });
     document.getElementById('wmShortcode').addEventListener('click', function () {
       copyText(this.getAttribute('data-code')).then(function (copied) { showToast(copied ? 'Shortcode copied.' : 'Unable to copy shortcode.'); });

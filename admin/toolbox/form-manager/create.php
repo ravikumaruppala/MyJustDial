@@ -24,11 +24,14 @@ if (strlen($nickname) > 255 || strlen($variable) > 255) {
 try {
     $pdo->beginTransaction();
     $collision = $pdo->prepare('SELECT form_id FROM forms WHERE form_name = ? LIMIT 1 FOR UPDATE');
-    $collision->execute([$variable]);
-    if ($collision->fetchColumn()) {
-        $pdo->rollBack();
-        flash('danger', 'That form variable is already in use. Choose a different nickname.');
-        redirect('/admin/toolbox/form-manager/index.php?new=1');
+    // Keep the nickname and allocate a shortcode that the public renderer accepts.
+    $baseVariable = rtrim(substr($variable, 0, 100), '_');
+    $variable = $baseVariable;
+    for ($number = 2; ; $number++) {
+        $collision->execute([$variable]);
+        if (!$collision->fetchColumn()) break;
+        $suffix = '_' . $number;
+        $variable = rtrim(substr($baseVariable, 0, 100 - strlen($suffix)), '_') . $suffix;
     }
 
     $insert = $pdo->prepare(

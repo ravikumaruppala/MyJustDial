@@ -4,7 +4,7 @@ require __DIR__ . '/../../../includes/auth.php';
 require_once __DIR__ . '/../../../includes/form_fields.php';
 $pageTitle='Form Manager'; $activeMenu='forms';
 
-/* Keep protected defaults and unfinished empty records out of the custom-form list. */
+/* Keep protected defaults and unconfigured legacy records out of the custom-form list. */
 $pdo->exec("CREATE TABLE IF NOT EXISTS default_forms_catalog (
  default_form_id INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
  form_name VARCHAR(255) NOT NULL, short_code VARCHAR(255) NOT NULL,
@@ -57,7 +57,11 @@ if(!in_array($sort,['name','name_desc','newest','oldest'],true)){$sort='name';}
 $orderMap=['name'=>'form_title ASC, form_name ASC','name_desc'=>'form_title DESC, form_name DESC','newest'=>'form_id DESC','oldest'=>'form_id ASC'];
 $order=$orderMap[$sort];
 $sql="SELECT * FROM forms WHERE COALESCE(form_action_type,'') <> 'default'
- AND EXISTS (SELECT 1 FROM form_fields ff WHERE ff.form_name=forms.form_name)"; $params=[];
+ AND (
+     EXISTS (SELECT 1 FROM form_fields ff WHERE ff.form_name=forms.form_name)
+     OR EXISTS (SELECT 1 FROM users_meta m WHERE m.`database`='forms'
+         AND m.database_id=forms.form_id AND m.`key`='form_nickname')
+ )"; $params=[];
 if($q!==''){$sql.=" AND (form_title LIKE ? OR form_name LIKE ? OR short_code LIKE ?)";$like='%'.$q.'%';$params=[$like,$like,$like];}
 $sql.=" ORDER BY ".$order; $stmt=$pdo->prepare($sql);$stmt->execute($params);$custom=$stmt->fetchAll();
 if($status!=='all' && tableExists($pdo,'users_meta')){$custom=array_values(array_filter($custom,function($f)use($pdo,$status){$s=$pdo->prepare("SELECT value FROM users_meta WHERE `database`='forms' AND database_id=? AND `key`='form_status' LIMIT 1");$s->execute([$f['form_id']]);$v=$s->fetchColumn();return ($v===false?'enabled':$v)===$status;}));}
@@ -121,9 +125,9 @@ $ss=$pdo->prepare("SELECT value FROM users_meta WHERE `database`='forms' AND dat
 </div>
 <script>
 (function(){var n=document.getElementById('formNickname'),v=document.getElementById('formVariable');
-function variable(s){return s.toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').replace(/_+/g,'_');}
+function variable(s){return s.toLowerCase().trim().replace(/[^a-z0-9]+/g,'_').replace(/^_+|_+$/g,'').slice(0,100).replace(/_+$/g,'');}
 n.addEventListener('input',function(){v.value=variable(n.value);});
-document.getElementById('newFormStart').addEventListener('submit',function(e){if(!v.value){e.preventDefault();n.focus();alert('Enter a nickname containing at least one letter or number.');}});
+document.getElementById('newFormStart').addEventListener('submit',function(e){v.value=variable(n.value);if(!v.value){e.preventDefault();n.focus();alert('Enter a nickname containing at least one letter or number.');}});
 document.addEventListener('keydown',function(e){if(e.key==='Escape'){window.location.href=<?= json_encode($config['base_url'].'/admin/toolbox/form-manager/index.php') ?>;}});
 document.querySelector('.create-modal-backdrop').addEventListener('click',function(e){if(e.target===this){window.location.href=<?= json_encode($config['base_url'].'/admin/toolbox/form-manager/index.php') ?>;}});
 n.focus();

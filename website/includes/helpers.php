@@ -38,7 +38,9 @@ function clean_url(?string $value): string {
 function plan_by_key(string $key): ?array {
     global $site;
     $key=['premium'=>'gold','standard'=>'silver'][$key]??$key;
-    return $site['plans'][$key] ?? null;
+    if (isset($site['plans'][$key])) return $site['plans'][$key];
+    foreach ($site['plans'] as $plan) if ((string)$plan['subscription_id'] === $key || (!empty($plan['settings']['checkout_id']) && (string)$plan['settings']['checkout_id'] === $key)) return $plan;
+    return null;
 }
 
 /** Short text for cards: strips tags and cuts at $max characters. */
@@ -61,6 +63,24 @@ function split_lines(?string $value): array {
 /** Current page URL (used as "referrer" when a form is submitted). */
 function current_url(): string {
     return (string)($_SERVER['REQUEST_URI'] ?? '');
+}
+
+/** Follow the dashboard's listing setup order, skipping steps hidden by the plan. */
+function member_listing_next_url(string $returnUrl, string $formName, array $settings): ?string {
+    $steps = [
+        'contact-details.php' => [!empty($settings['dashboard_contact']), ($settings['dashboard_contact_form'] ?? '') ?: 'member_contact_details_form'],
+        'profile-photo.php' => [!empty($settings['dashboard_photo']) || !empty($settings['dashboard_logo']) || !empty($settings['dashboard_cover']), 'profile_photo_handler_form'],
+        'listing-details.php' => [!empty($settings['dashboard_additional']), ($settings['dashboard_additional_form'] ?? '') ?: 'listing_additional_details_form'],
+        'about-member.php' => [!empty($settings['dashboard_about']), ($settings['dashboard_about_form'] ?? '') ?: 'about_member_form'],
+    ];
+    $path = parse_url($returnUrl, PHP_URL_PATH);
+    $next = site_url('member-dashboard.php');
+    foreach (array_reverse($steps, true) as $page => [$enabled, $expectedForm]) {
+        $url = site_url($page);
+        if ($path === $url) return $enabled && $formName === $expectedForm ? $next : null;
+        if ($enabled) $next = $url;
+    }
+    return null;
 }
 
 /** Logged-in website member (set by the member_login form) or null. */
@@ -101,12 +121,14 @@ function member_account_data(): ?array {
     $row['display_name'] = member_name($row);
     $row['profile_photo'] = '';
     $row['company_logo'] = '';
+    $row['cover_photo'] = '';
     if (tableExists($pdo, 'users_photo')) {
         $q = $pdo->prepare('SELECT type,file FROM users_photo WHERE user_id=? ORDER BY photo_id DESC');
         $q->execute([(int)$row['user_id']]);
         foreach ($q->fetchAll() as $photo) {
             if ($photo['type'] === 'photo' && $row['profile_photo'] === '') $row['profile_photo'] = $photo['file'];
             if ($photo['type'] === 'logo' && $row['company_logo'] === '') $row['company_logo'] = $photo['file'];
+            if ($photo['type'] === 'cover_photo' && $row['cover_photo'] === '') $row['cover_photo'] = $photo['file'];
         }
     }
     $row['meta'] = [];
@@ -117,6 +139,7 @@ function member_account_data(): ?array {
     }
     if ($row['profile_photo'] === '' && !empty($row['meta']['profile_photo'])) $row['profile_photo'] = $row['meta']['profile_photo'];
     if ($row['company_logo'] === '' && !empty($row['meta']['company_logo'])) $row['company_logo'] = $row['meta']['company_logo'];
+    if ($row['cover_photo'] === '' && !empty($row['meta']['cover_photo'])) $row['cover_photo'] = $row['meta']['cover_photo'];
     $q = $pdo->prepare('SELECT subscription_name FROM subscription_types WHERE subscription_id=? LIMIT 1');
     $q->execute([(int)$row['subscription_id']]);
     $row['plan_name'] = (string)($q->fetchColumn() ?: 'Membership Plan');

@@ -16,6 +16,7 @@ $perPage = (int)$site['posts_per_page'];
 $post  = $postId ? get_post($pdo, $postId) : null;
 $found = $postId ? ['rows' => [], 'total' => 0] : search_posts($pdo, $filters, $page, $perPage);
 $cats  = blog_categories($pdo);
+$managedSidebar = do_shortcodes('[sidebar=' . ($post ? 'Post Single Page' : 'Post Search Result') . ']');
 
 render_header(['title' => $post ? $post['post_title'] : 'Website Blog', 'active' => 'blog']);
 ?>
@@ -23,6 +24,7 @@ render_header(['title' => $post ? $post['post_title'] : 'Website Blog', 'active'
 
     <!-- LEFT: article search + side cards -->
     <aside>
+        <?php if ($managedSidebar !== ''): ?><?= $managedSidebar ?><?php else: ?>
         <form class="side-card" action="<?= e(site_url('blog.php')) ?>" method="get">
             <h3>Website Blog Article Search</h3>
             <div class="input-icon" style="margin-bottom:14px"><span><i class="fa fa-search"></i></span>
@@ -34,6 +36,7 @@ render_header(['title' => $post ? $post['post_title'] : 'Website Blog', 'active'
             <button class="btn btn-primary" type="submit">Search Now</button>
         </form>
         <?= render_side_cards() ?>
+        <?php endif; ?>
     </aside>
 
     <!-- RIGHT: one article, or the list -->

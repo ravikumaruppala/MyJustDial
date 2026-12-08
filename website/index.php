@@ -10,7 +10,7 @@ $categories = get_categories($pdo);                              // for the two 
 $newest     = newest_members($pdo, (int)$site['home_members']);  // "Our Newest Members"
 $featured   = featured_members($pdo, (int)$site['home_members']);// "Featured Members"
 
-render_header(['title' => '', 'active' => 'home']);
+render_header(['title' => '', 'active' => 'home', 'builder_page' => 'home']);
 ?>
 
 <!-- Hero: headline + directory search (submits to search.php) -->

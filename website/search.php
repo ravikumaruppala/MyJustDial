@@ -15,7 +15,22 @@ $filters = [
     'sub'      => get_int('sub'),
     'subsub'   => get_int('subsub'),
     'sort'     => get_str('sort'),
+    'plan_id'  => 0,
 ];
+$planSlug = trim(get_str('plan'));
+$planFilter = null;
+if ($planSlug !== '') {
+    foreach (($site['plans'] ?? []) as $candidate) {
+        $settings = (array)($candidate['settings'] ?? []);
+        if ($planSlug === (string)($settings['search_slug'] ?? '') || $planSlug === (string)($candidate['key'] ?? '')) {
+            $planFilter = $candidate; break;
+        }
+    }
+    if (!$planFilter) foreach (($site['plans'] ?? []) as $key => $candidate) {
+        if ($planSlug === (string)$key) { $candidate['key']=(string)$key; $planFilter=$candidate; break; }
+    }
+    if ($planFilter) $filters['plan_id'] = (int)$planFilter['subscription_id'];
+}
 $categories = get_categories($pdo);
 $page    = max(1, get_int('page'));
 $perPage = (int)$site['members_per_page'];
@@ -38,15 +53,23 @@ $searchExtraHead = (!$listingId && !$found['rows'] && $webSearchQuery !== '' && 
     ? '<script async src="https://cse.google.com/cse.js?cx=' . e($googleSearchEngineId) . '"></script>'
     : '';
 if ($listing && !empty($listing['plan_settings']['search_noindex'])) $searchExtraHead .= '<meta name="robots" content="noindex,nofollow">';
+$profileBodyClass='';
+if($listing){
+    $profileSettingsForChrome=(array)$listing['plan_settings'];
+    if(!empty($profileSettingsForChrome['profile_hide_header'])){$profileBodyClass.=' member-profile-hide-header';$searchExtraHead.='<style>.member-profile-hide-header .site-header,.member-profile-hide-header .topnav{display:none!important}</style>';}
+    if(!empty($profileSettingsForChrome['profile_hide_footer'])){$profileBodyClass.=' member-profile-hide-footer';$searchExtraHead.='<style>.member-profile-hide-footer .site-footer{display:none!important}</style>';}
+}
 $from    = $found['total'] ? ($page - 1) * $perPage + 1 : 0;
 $to      = $found['total'] ? ($page - 1) * $perPage + count($found['rows']) : 0;
+$managedSidebar = do_shortcodes('[sidebar=' . ($listing ? 'Member Profile Page' : 'Member Search Result') . ']');
 
-render_header(['title' => $listing ? member_name($listing) : 'Search Directory', 'active' => 'search', 'extra_head' => $searchExtraHead]);
+render_header(['title' => $listing ? member_name($listing) : ($planFilter ? (string)$planFilter['name'] : 'Search Directory'), 'active' => 'search', 'extra_head' => $searchExtraHead,'body_class'=>$profileBodyClass]);
 ?>
 <div class="container two-col">
 
     <!-- LEFT: search form + side cards -->
     <aside>
+        <?php if ($managedSidebar !== ''): ?><?= $managedSidebar ?><?php else: ?>
         <?php if ($listing): ?>
         <div class="side-card listing-contact"><h3>Contact<br><?= e(member_name($listing)) ?></h3><?= render_form('member_message_form',['member_id'=>(int)$listing['user_id']]) ?></div>
         <div class="side-card"><h3>Share This Page</h3><p>Share this listing with your network.</p></div>
@@ -54,6 +77,7 @@ render_header(['title' => $listing ? member_name($listing) : 'Search Directory',
         <?php else: ?>
         <form class="side-card directory-search-form" action="<?= e(site_url('search.php')) ?>" method="get">
             <input type="hidden" name="google" value="<?=e($webSearchQuery)?>">
+            <?php if ($planFilter): ?><input type="hidden" name="plan" value="<?=e($planSlug)?>"><?php endif; ?>
             <h3>Find Members</h3>
             <label for="kw">What do you need:</label>
             <div class="search-suggest-wrap"><input class="control" id="kw" type="text" name="keyword" value="<?= e($filters['keyword']) ?>" placeholder="Name or Keyword" autocomplete="off" aria-controls="directorySuggestions" aria-expanded="false"><div id="directorySuggestions" class="directory-suggestions" role="listbox" hidden></div></div>
@@ -68,6 +92,7 @@ render_header(['title' => $listing ? member_name($listing) : 'Search Directory',
             <button class="btn btn-primary" type="submit">Search Now</button>
         </form>
         <?= render_side_cards() ?>
+        <?php endif; ?>
         <?php endif; ?>
     </aside>
 
@@ -92,13 +117,25 @@ render_header(['title' => $listing ? member_name($listing) : 'Search Directory',
             $payments = split_lines($m['affiliation'] ?? '');
             $awards   = split_lines($m['awards'] ?? '');
             $phone    = !empty($profileSettings['profile_phone']) ? trim((string)$m['phone_number']) : '';
+            $viewerSettings=!empty($_SESSION['member_id'])?(array)(member_account_data()['plan_settings']??[]):[];
+            $showSave=empty($_SESSION['member_id'])||!empty($viewerSettings['bookmark_favorites']);
+            $publicProfileStats=[];
+            if(($profileSettings['dashboard_statistics']??'disabled')==='all'){
+                $publicProfileStats=['published_posts'=>0,'reviews'=>0];
+                if(tableExists($pdo,'data_posts')){$statsQ=$pdo->prepare('SELECT COUNT(*) FROM data_posts WHERE user_id=? AND post_status=1');$statsQ->execute([(int)$m['user_id']]);$publicProfileStats['published_posts']=(int)$statsQ->fetchColumn();}
+                if(tableExists($pdo,'users_reviews')){$statsQ=$pdo->prepare('SELECT COUNT(*) FROM users_reviews WHERE user_id=? AND review_status=1');$statsQ->execute([(int)$m['user_id']]);$publicProfileStats['reviews']=(int)$statsQ->fetchColumn();}
+            }
+            $subAccounts=[];
+            if(!empty($profileSettings['show_subaccounts_tab'])){$subQ=$pdo->prepare('SELECT user_id FROM users_data WHERE parent_id=? AND active=? ORDER BY user_id');$subQ->execute([(int)$m['user_id'],(int)$site['member_active']]);foreach($subQ->fetchAll(PDO::FETCH_COLUMN) as $subId){$sub=get_member($pdo,(int)$subId);if($sub)$subAccounts[]=$sub;}}
             ?>
             <a class="back-link" href="<?= e(site_url('search.php')) ?>">&laquo; Back to results</a>
             <article class="card listing">
+                <?php if(!empty($profileSettings['dashboard_cover'])&&!empty($m['cover_photo'])): ?><div class="listing-cover-photo"><img src="<?=e(preg_match('#^https?://#i',(string)$m['cover_photo'])?(string)$m['cover_photo']:site_url((string)$m['cover_photo']))?>" alt="<?=e(member_name($m))?> cover"></div><?php endif; ?>
                 <div class="listing-head">
                     <img src="<?= e(!empty($m['profile_photo']) ? site_url($m['profile_photo']) : asset_url('images/avatar.svg')) ?>" alt="<?= e(member_name($m)) ?>" width="150" height="150">
                     <div>
                         <h1><?= e(member_name($m)) ?></h1>
+                        <?php $profileBadge=trim((string)($profileSettings['profile_badge']??'')); if($profileBadge!==''): $profileBadgeUrl=preg_match('#^https?://#i',$profileBadge)?$profileBadge:site_url(ltrim($profileBadge,'/')); ?><img class="membership-profile-badge" src="<?=e($profileBadgeUrl)?>" alt="Membership badge"><?php endif; ?>
                         <?php if ($categoryName !== '' && !empty($profileSettings['profile_specialties'])): ?><div class="listing-category"><?= e($categoryName) ?></div><?php endif; ?>
                         <?php if (trim((string)$m['company']) !== ''): ?><div class="result-company listing-company"><?php if (!empty($m['company_logo'])): ?><img class="result-company-logo" src="<?= e(preg_match('#^https?://#i', $m['company_logo']) ? $m['company_logo'] : site_url($m['company_logo'])) ?>" alt="<?= e($m['company']) ?> logo"><?php endif; ?><?= e($m['company']) ?></div><?php endif; ?>
                         <?php if(!empty($profileSettings['profile_address'])):?><div class="result-loc"><i class="fa fa-map-marker"></i><?= e(member_location_long($m)) ?></div><?php endif?>
@@ -108,10 +145,11 @@ render_header(['title' => $listing ? member_name($listing) : 'Search Directory',
                     <?php if(!empty($profileSettings['profile_messages'])):?><a class="btn btn-dark" href="<?= e(site_url('member-message.php?member=' . (int)$m['user_id'])) ?>">Send Message</a><?php endif?>
                     <?php if(!empty($profileSettings['profile_reviews'])):?><a class="btn btn-outline" href="<?= e(site_url('write-review.php?member=' . (int)$m['user_id'])) ?>"><i class="fa fa-star"></i> Write a Review</a><?php endif?>
                     <?php if ($phone !== ''): ?><?php if(!empty($profileSettings['profile_click_call'])):?><a class="btn btn-outline" href="tel:<?=e(preg_replace('/[^0-9+]/','',$phone))?>"><i class="fa fa-phone"></i> Click to Call</a><?php else:?><button class="btn btn-outline" type="button" data-reveal-phone="<?= e($phone) ?>">See Phone Number</button><?php endif?><?php endif; ?>
-                    <button class="btn btn-outline save-btn" type="button" data-save-member="<?= (int)$m['user_id'] ?>"><i class="fa fa-bookmark"></i> SAVE</button>
+                    <?php if($showSave): ?><button class="btn btn-outline save-btn" type="button" data-save-member="<?= (int)$m['user_id'] ?>"><i class="fa fa-bookmark"></i> SAVE</button><?php endif; ?>
                 </div>
                 <?php if (trim((string)$m['quote']) !== ''): ?><p class="listing-quote"><?= e($m['quote']) ?></p><?php endif; ?>
                 <?php if (trim((string)$m['about_me']) !== ''): ?><div class="post-body"><?= safe_html($m['about_me']) ?></div><?php endif; ?>
+                <?php if($publicProfileStats): ?><section class="member-profile-statistics"><h2>Profile Statistics</h2><p>Published posts: <strong><?= (int)$publicProfileStats['published_posts']?></strong></p><p>Approved reviews: <strong><?= (int)$publicProfileStats['reviews']?></strong></p></section><?php endif; ?>
                 <div class="listing-meta">
                     <?php if ((int)$m['experience'] > 1900): ?><div><h4>In business since</h4><?= (int)$m['experience'] ?></div><?php endif; ?>
                     <?php if ($payments): ?><div><h4>Payment methods</h4><ul class="chips"><?php foreach ($payments as $p) { echo '<li>' . e($p) . '</li>'; } ?></ul></div><?php endif; ?>
@@ -119,6 +157,7 @@ render_header(['title' => $listing ? member_name($listing) : 'Search Directory',
                     <?php if ($links): ?><div><h4>Links</h4><ul class="chips"><?php foreach ($links as $label => $url) { echo '<li><a href="' . e($url) . '" target="_blank" rel="' . e($linkRel) . '">' . e($label) . '</a></li>'; } ?></ul></div><?php endif; ?>
                 </div>
             </article>
+            <?php if($subAccounts): ?><section class="card member-subaccounts"><h2>Sub-Accounts</h2><div class="results"><?php foreach($subAccounts as $subAccount): ?><article class="result"><h3><a href="<?=e(site_url('search.php?listing='.(int)$subAccount['user_id']))?>"><?=e(member_name($subAccount))?></a></h3><?php if(trim((string)$subAccount['company'])!==''): ?><p><?=e((string)$subAccount['company'])?></p><?php endif; ?><a class="btn btn-primary" href="<?=e(site_url('search.php?listing='.(int)$subAccount['user_id']))?>">View Listing</a></article><?php endforeach; ?></div></section><?php endif; ?>
         <?php endif; ?>
 
     <?php else: ?>
@@ -142,7 +181,7 @@ render_header(['title' => $listing ? member_name($listing) : 'Search Directory',
                 <button class="view-btn" type="button" data-view="grid" aria-label="Grid view"><i class="fa fa-th-large"></i></button>
             </div>
         </div>
-        <h1 class="directory-title">Member Directory</h1>
+        <h1 class="directory-title"><?= $planFilter ? e((string)$planFilter['name']) : 'Member Directory' ?></h1>
 
         <?php if ($found['rows']): ?>
             <div class="results">

@@ -58,6 +58,14 @@ if ($form === null) {
     answer($ajax, $formName, ['ok' => false, 'message' => 'This form is not available.', 'errors' => []], $_POST, $return);
 }
 
+// Category selections are a plan feature. Ignore forged fields for plans that
+// do not enable Member Specialties so they cannot bypass the dashboard control.
+if ($formName === 'listing_additional_details_form') {
+    $serviceMemberId=max(0,(int)($_POST['mjd_ctx_member']??$_SESSION['member_id']??0));
+    $servicePlan=$pdo->prepare('SELECT subscription_id FROM users_data WHERE user_id=? LIMIT 1');$servicePlan->execute([$serviceMemberId]);
+    if (empty(membership_settings_for($pdo,(int)$servicePlan->fetchColumn())['member_specialties'])) { unset($_POST['mjd_service_selection_present'],$_POST['mjd_service_ids']); }
+}
+
 // Paid membership accounts are created only after Razorpay confirms a captured payment.
 if ($formName === 'checkout_paid_form' && (string)($_POST['mjd_payment_action'] ?? '') === 'verify') {
     try { answer($ajax, $formName, verify_paid_signup($pdo, $_POST), $_POST, $return); }
@@ -75,11 +83,17 @@ if (trim((string)($_POST['mjd_hp'] ?? '')) !== '' && !is_member_signup_form($for
 }
 
 // 4. Validate every field.
-$check = validate_submission($pdo, $form, $_POST, $_FILES);
+$widgetControls = form_widget_controls($pdo, $form);
+$validationForm = $form;
+foreach ($widgetControls as $name => $control) {
+    if ($control['type'] === 'file') $validationForm['fields'][] = virtual_field('file', $control['label'], $name);
+}
+$check = validate_submission($pdo, $validationForm, $_POST, $_FILES);
 if ($check['errors']) {
     answer($ajax, $formName, ['ok' => false, 'message' => 'Please correct the highlighted fields.', 'errors' => $check['errors']], $_POST, $return);
 }
-$signupPlan = is_member_signup_form($form) ? plan_by_key((string)($_POST['mjd_ctx_plan'] ?? '')) : null;
+$signupPlan = is_member_signup_form($form) ? plan_by_key((string)($_POST['mjd_ctx_plan'] ?? ($formName==='checkout_free_form'?'free':''))) : null;
+if (is_member_signup_form($form) && (!$signupPlan || (membership_is_paid($signupPlan) && $formName !== 'checkout_paid_form') || (!membership_is_paid($signupPlan) && $formName === 'checkout_paid_form'))) answer($ajax,$formName,['ok'=>false,'message'=>'Select a valid membership plan and checkout form.'],[], $return);
 if ($signupPlan && !empty($signupPlan['settings']['signup_disabled'])) answer($ajax,$formName,['ok'=>false,'message'=>'Signups for this membership plan are currently unavailable.'],$_POST,$return);
 
 // Enforce the member plan's configured service-category limit on server submissions too.
@@ -114,10 +128,11 @@ if ($hasCaptcha && trim((string)($captchaSettings['site_key'] ?? '')) !== '') {
     }
 }
 
+$values = collect_widget_submission_values($widgetControls, $check['values'], $_POST);
 if ($formName === 'checkout_paid_form') {
     try {
         $planKey = (string)($_POST['mjd_ctx_plan'] ?? '');
-        answer($ajax, $formName, start_paid_signup($pdo, $form, $check['values'], ['plan_key'=>$planKey]), $_POST, $return);
+        answer($ajax, $formName, start_paid_signup($pdo, $form, $values, ['plan_key'=>$planKey]), $_POST, $return);
     } catch (Throwable $e) {
         error_log('Paid membership order creation failed: ' . $e->getMessage());
         answer($ajax, $formName, ['ok'=>false,'message'=>$e->getMessage(),'errors'=>[]], $_POST, $return);
@@ -125,7 +140,6 @@ if ($formName === 'checkout_paid_form') {
 }
 
 // 5. Store uploads, then save to the database.
-$values = $check['values'];
 $storedUploads = store_uploads($check['uploads']);
 if ($formName === 'profile_photo_handler_form') {
     foreach (['profile_photo', 'company_logo'] as $imageField) {
@@ -136,9 +150,19 @@ if ($formName === 'profile_photo_handler_form') {
 }
 foreach ($storedUploads as $field => $path) { $values[$field] = $path; }
 $plan = plan_by_key((string)($_POST['mjd_ctx_plan'] ?? ($formName === 'checkout_free_form' ? 'free' : '')));
+$memberId = max(0, (int)($_POST['mjd_ctx_member'] ?? 0));
+$listingRedirect = null;
+if ($memberId > 0 && $memberId === (int)($_SESSION['member_id'] ?? 0)) {
+    $memberPlan = $pdo->prepare('SELECT subscription_id FROM users_data WHERE user_id=?');
+    $memberPlan->execute([$memberId]);
+    $subscriptionId = $memberPlan->fetchColumn();
+    if ($subscriptionId !== false) {
+        $listingRedirect = member_listing_next_url($return, $formName, membership_settings_for($pdo, (int)$subscriptionId));
+    }
+}
 $result = save_submission($pdo, $form, $values, [
     'return' => $return,
-    'member_id' => max(0, (int)($_POST['mjd_ctx_member'] ?? 0)),
+    'member_id' => $memberId,
     'plan_id' => (int)($plan['subscription_id'] ?? 0),
     'plan_name' => (string)($plan['name'] ?? ''),
     'signup_status' => (int)($plan['settings']['signup_status'] ?? $site['member_active']),
@@ -147,4 +171,8 @@ $result = save_submission($pdo, $form, $values, [
     'service_selection_present' => $formName === 'listing_additional_details_form' && isset($_POST['mjd_service_selection_present']),
     'service_ids' => array_values(array_unique(array_filter(array_map('intval', (array)($_POST['mjd_service_ids'] ?? [])), static function ($id) { return $id > 0; }))),
 ]);
+if (!empty($result['ok']) && $listingRedirect !== null) {
+    $result['redirect'] = $listingRedirect;
+    unset($result['message']);
+}
 answer($ajax, $formName, $result, $_POST, $return);

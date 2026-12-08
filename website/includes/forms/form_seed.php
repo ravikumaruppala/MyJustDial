@@ -5,12 +5,13 @@
  */
 function ensure_day2_forms(PDO $pdo): void {
     if (!tableExists($pdo, 'forms') || !tableExists($pdo, 'form_fields')) return;
+    $pdo->exec("CREATE TABLE IF NOT EXISTS website_form_seed_versions (seed_key VARCHAR(100) NOT NULL PRIMARY KEY, seed_version INT NOT NULL) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4");
     $definitions = [
         'contact_form' => ['Contact Us Form', 'Public contact and member inquiry form', 'form_inquiries', [
             ['text','Name','yourname',true], ['email','Email Address','inquiry_email',true],
             ['tel','Phone Number','phone',false], ['textarea','Message','comments',true], ['captcha','Security Check','captcha',false], ['submit','Send Message','savebutton',false],
         ]],
-        'member_message_form' => ['Member Message Form', 'Contact a member from their directory listing', 'form_inquiries', [
+        'member_message_form' => ['Member Message Form', 'Contact a member from their directory listing', 'leads', [
             ['text','Name','yourname',false], ['email','Email Address (Required)','inquiry_email',true], ['tel','Phone Number','phone',false],
             ['select','Preferred Reply Day','reply_day',false], ['select','Preferred Reply Time','reply_time',false],
             ['text','City or Post Code (Required)','city_postcode',true], ['textarea','Message','comments',true], ['submit','Send Message','savebutton',false],
@@ -88,11 +89,10 @@ function ensure_day2_forms(PDO $pdo): void {
             ['submit','Create My Free Account','savebutton',false],
         ]],
         'checkout_paid_form' => ['Checkout Form - Paid', 'Create your paid membership account', 'users_data', [
-            ['section','Create Your Membership Account','',false], ['text','First Name','first_name',true],
-            ['text','Last Name','last_name',true], ['email','Email Address','email',true],
-            ['email','Confirm Email Address','email_confirm',true], ['password','Create Password','password',true],
-            ['password','Confirm Password','password_confirm',true], ['tel','Phone Number','phone_number',true],
-            ['text','Business / Company Name','company',false], ['select','Billing Period','billing_cycle',true], ['submit','Continue','savebutton',false],
+            ['section','Enter Email and Create Password','',false], ['email','Enter Email','email',true],
+            ['email','Confirm Email','email_confirm',true], ['password','Create Password','password',true],
+            ['password','Confirm Password','password_confirm',true], ['section','Select a Payment Option','payment_section',false], ['radio','Billing Period','billing_cycle',true],
+            ['text','Have a Promo Code?','promo_code',false], ['submit','Create My Profile','savebutton',false],
         ]],
     ];
     $find = $pdo->prepare('SELECT form_id FROM forms WHERE form_name=? LIMIT 1');
@@ -164,19 +164,11 @@ function ensure_day2_forms(PDO $pdo): void {
             ['text','City or Post Code (Required)','city_postcode',true], ['textarea','Message','comments',true],
             ['captcha','Security Check','captcha',false], ['submit','Send Message','savebutton',false],
         ],
-        'member_review_form' => [
-            ['text','Enter a title for your review','review_title',true], ['textarea','Enter your review','review_description',true],
-            ['radio','Overall Rating','rating_overall',true], ['radio','Service Rating','rating_service',true],
-            ['radio','Responsiveness','rating_response',true], ['radio','Expertise','rating_expertise',true],
-            ['radio','Results','rating_results',true], ['radio','Communication','rating_communication',true],
-            ['text','Enter Your Name or Company','review_name',true],
-            ['email','Enter Email Address (will not be shown publicly)','review_email',true], ['submit','Submit Review','savebutton',false],
-        ],
         'checkout_paid_form' => [
-            ['select','Billing Period','billing_cycle',true],
+            ['radio','Billing Period','billing_cycle',true],
         ],
         'profile_photo_handler_form' => [
-            ['file','Company Logo','company_logo',false],
+            ['file','Company Logo','company_logo',false], ['file','Profile Cover Photo','cover_photo',false],
         ],
         'listing_additional_details_form' => [
             ['file','Upload CV or Brochure','cv',false], ['text','Personal Quote / Motto','quote',false],
@@ -196,7 +188,7 @@ function ensure_day2_forms(PDO $pdo): void {
         $next->execute([$formName]); $order = (int)$next->fetchColumn();
         foreach ($fields as $definition) {
             [$type,$label,$fieldName,$required] = $definition;
-            $options = strpos($fieldName, 'rating_') === 0 ? "1\n2\n3\n4\n5" : ($fieldName === 'reply_day' ? "Any day\nMonday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday" : ($fieldName === 'reply_time' ? "Any time\nMorning\nAfternoon\nEvening" : ($fieldName === 'billing_cycle' ? "monthly\nyearly" : '')));
+            $options = strpos($fieldName, 'rating_') === 0 ? "1\n2\n3\n4\n5" : ($fieldName === 'reply_day' ? "Any day\nMonday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday" : ($fieldName === 'reply_time' ? "Any time\nMorning\nAfternoon\nEvening" : ($fieldName === 'billing_cycle' ? "monthly\nquarterly\nsemiannually\nannually\nbiennially\ntriennially" : '')));
             $existsField->execute([$formName,$fieldName]);
             if ($existsField->fetchColumn()) continue;
             $appendField->execute([
@@ -207,40 +199,57 @@ function ensure_day2_forms(PDO $pdo): void {
         }
     }
 
-    // Keep the built-in public review form aligned with its public screenshot.
-    // These two legacy fields were part of the original seed, but are not part
-    // of the review flow and otherwise remain visible on existing installs.
-    $pdo->prepare("DELETE FROM form_fields WHERE form_name='member_review_form' AND field_name IN ('gender','review_zip')")->execute();
-    $pdo->prepare("UPDATE form_fields SET field_text='Enter a title for your review' WHERE form_name='member_review_form' AND field_name='review_title' AND field_text='Review Title'")->execute();
-    $pdo->prepare("UPDATE form_fields SET field_text='Enter your review' WHERE form_name='member_review_form' AND field_name='review_description' AND field_text='Your Review'")->execute();
-    $pdo->prepare("UPDATE form_fields SET field_text='Enter Your Name or Company' WHERE form_name='member_review_form' AND field_name='review_name' AND field_text='Your Name or Company'")->execute();
-    $pdo->prepare("UPDATE form_fields SET field_text='Enter Email Address (will not be shown publicly)' WHERE form_name='member_review_form' AND field_name='review_email' AND field_text='Email Address'")->execute();
     $pdo->prepare("DELETE FROM form_fields WHERE form_name='contact_form' AND field_name IN ('reply_day','reply_time','city_postcode')")->execute();
     $setOrder = $pdo->prepare('UPDATE form_fields SET field_order=? WHERE form_name=? AND field_name=?');
     $pdo->prepare("UPDATE form_fields SET field_text='Name',field_required=1,field_placeholder='' WHERE form_name='contact_form' AND field_name='yourname'")->execute();
     $pdo->prepare("UPDATE form_fields SET field_text='Email Address',field_required=1,field_placeholder='' WHERE form_name='contact_form' AND field_name='inquiry_email'")->execute();
     foreach (['yourname','inquiry_email','phone','comments','captcha','savebutton'] as $index=>$fieldName) $setOrder->execute([$index+1,'contact_form',$fieldName]);
-    $reviewOrder = ['review_title','review_description','rating_overall','rating_service','rating_response','rating_expertise','rating_results','rating_communication','review_name','review_email','savebutton'];
-    foreach ($reviewOrder as $index=>$fieldName) $setOrder->execute([$index+1,'member_review_form',$fieldName]);
-    // The two public directory forms are fixed site flows. Keep their Form
-    // Manager records synchronized so existing databases render the same
-    // controls and order as a fresh install.
-    foreach (['member_message_form','member_review_form'] as $fixedForm) {
-        $expected = $definitions[$fixedForm][3];
-        $expectedNames = array_column($expected, 2);
-        $deleteExtras = $pdo->prepare('DELETE FROM form_fields WHERE form_name=? AND field_name NOT IN (' . implode(',', array_fill(0, count($expectedNames), '?')) . ')');
-        $deleteExtras->execute(array_merge([$fixedForm], $expectedNames));
-        $sync = $pdo->prepare('UPDATE form_fields SET field_text=?,field_type=?,field_order=?,field_required=?,field_options=?,field_placeholder=?,field_input_view=1,field_display_view=1,input_class=\'form-control\' WHERE form_name=? AND field_name=?');
-        foreach ($expected as $index=>$definition) {
-            [$type,$label,$fieldName,$required] = $definition;
-            $fieldOptions = strpos($fieldName,'rating_') === 0 ? "1\n2\n3\n4\n5" : ($fieldName === 'reply_day' ? "Any day\nMonday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday" : ($fieldName === 'reply_time' ? "Any time\nMorning\nAfternoon\nEvening" : ''));
-            $placeholder = $fixedForm === 'member_message_form'
-                ? ['yourname'=>'Enter Name','inquiry_email'=>'Enter Email (Required)','phone'=>'Enter Phone','reply_day'=>'Preferred Reply Day','reply_time'=>'Preferred Reply Time','city_postcode'=>'City or Post Code (Required)','comments'=>'Write a message here...'][$fieldName] ?? ''
-                : ($fieldName === 'review_description' ? 'Type your message here...' : '');
-            $sync->execute([$label,formFieldStoredType($type),$index+1,$required?1:0,$fieldOptions,$placeholder,$fixedForm,$fieldName]);
-        }
+    // Keep the fixed member-message flow synchronized. Review defaults are
+    // seeded on creation, then Form Manager owns the saved review fields.
+    if (tableExists($pdo, 'users_meta')) {
+        $pdo->exec("UPDATE forms f SET f.form_table='leads'
+            WHERE f.form_name='member_message_form' AND (COALESCE(f.form_table,'') IN ('','form_inquiries'))
+            AND NOT EXISTS (
+                SELECT 1 FROM users_meta m WHERE m.`database`='forms' AND m.database_id=f.form_id AND m.`key`='form_settings'
+            )");
     }
-    $pdo->prepare("UPDATE form_fields SET field_type='select',field_required=1,field_options=? WHERE form_name='checkout_paid_form' AND field_name='billing_cycle'")->execute(["monthly\nyearly"]);
+    $expected = $definitions['member_message_form'][3];
+    $expectedNames = array_column($expected, 2);
+    $deleteExtras = $pdo->prepare("DELETE FROM form_fields WHERE form_name='member_message_form' AND field_name NOT IN (" . implode(',', array_fill(0, count($expectedNames), '?')) . ')');
+    $deleteExtras->execute($expectedNames);
+    $sync = $pdo->prepare("UPDATE form_fields SET field_text=?,field_type=?,field_order=?,field_required=?,field_options=?,field_placeholder=?,field_input_view=1,field_display_view=1,input_class='form-control' WHERE form_name='member_message_form' AND field_name=?");
+    $placeholders = ['yourname'=>'Enter Name','inquiry_email'=>'Enter Email (Required)','phone'=>'Enter Phone','reply_day'=>'Preferred Reply Day','reply_time'=>'Preferred Reply Time','city_postcode'=>'City or Post Code (Required)','comments'=>'Write a message here...'];
+    foreach ($expected as $index=>[$type,$label,$fieldName,$required]) {
+        $fieldOptions = $fieldName === 'reply_day' ? "Any day\nMonday\nTuesday\nWednesday\nThursday\nFriday\nSaturday\nSunday"
+            : ($fieldName === 'reply_time' ? "Any time\nMorning\nAfternoon\nEvening" : '');
+        $sync->execute([$label,formFieldStoredType($type),$index+1,$required?1:0,$fieldOptions,$placeholders[$fieldName] ?? '',$fieldName]);
+    }
+    // Migrate the managed paid signup layout once, then leave future Form
+    // Manager edits alone.
+    $paidVersionQ = $pdo->prepare('SELECT seed_version FROM website_form_seed_versions WHERE seed_key=? LIMIT 1');
+    $paidVersionQ->execute(['paid_signup_checkout']);
+    if ((int)$paidVersionQ->fetchColumn() < 2) {
+    $paidFields = $definitions['checkout_paid_form'][3];
+    $paidNames = array_column($paidFields, 2);
+    $pdo->prepare("DELETE FROM form_fields WHERE form_name='checkout_paid_form' AND field_name NOT IN (" . implode(',', array_fill(0, count($paidNames), '?')) . ')')->execute($paidNames);
+    $syncPaid = $pdo->prepare("UPDATE form_fields SET field_text=?,field_type=?,field_order=?,field_required=?,field_options=?,field_placeholder=?,field_input_view=1,field_display_view=1,input_class='form-control' WHERE form_name='checkout_paid_form' AND field_name=?");
+    foreach ($paidFields as $index=>$definition) {
+        [$type,$label,$fieldName,$required] = $definition;
+        $options = $fieldName === 'billing_cycle' ? "monthly\nquarterly\nsemiannually\nannually\nbiennially\ntriennially" : '';
+        $placeholder = $fieldName === 'email' || $fieldName === 'email_confirm' ? 'name@example.com' : ($fieldName === 'promo_code' ? 'Enter code here' : '');
+        $syncPaid->execute([$label,formFieldStoredType($type),$index+1,$required?1:0,$options,$placeholder,$fieldName]);
+    }
+    $paidFieldExists = $pdo->prepare("SELECT field_id FROM form_fields WHERE form_name='checkout_paid_form' AND field_name=? LIMIT 1");
+    foreach ($paidFields as $index=>$definition) {
+        [$type,$label,$fieldName,$required] = $definition;
+        $paidFieldExists->execute([$fieldName]);
+        if ($paidFieldExists->fetchColumn()) continue;
+        $options = $fieldName === 'billing_cycle' ? "monthly\nquarterly\nsemiannually\nannually\nbiennially\ntriennially" : '';
+        $placeholder = $fieldName === 'email' || $fieldName === 'email_confirm' ? 'name@example.com' : ($fieldName === 'promo_code' ? 'Enter code here' : '');
+        $insertField->execute(['checkout_paid_form',$label,$fieldName,formFieldStoredType($type),$index+1,'','',$placeholder,$required?1:0,$options,'form-control','','','1','1','1','1','',0,'','','',json_encode(['adminOnly'=>false],JSON_UNESCAPED_UNICODE)]);
+    }
+    $pdo->prepare('INSERT INTO website_form_seed_versions(seed_key,seed_version) VALUES(?,2) ON DUPLICATE KEY UPDATE seed_version=VALUES(seed_version)')->execute(['paid_signup_checkout']);
+    }
 
     $decorations = [
         'member_contact_details_form' => [

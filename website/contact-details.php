@@ -6,7 +6,7 @@ render_header(['title'=>'Contact Details','member_portal'=>true,'member_section'
 ?>
 <section class="member-form-page member-contact-page">
   <div class="member-form-kicker">Basic Information</div>
-  <div class="card form-card"><h1>Enter Contact Information Below</h1><?= render_form('member_contact_details_form', ['member_id'=>$member['user_id']]) ?></div>
+  <div class="card form-card"><h1>Enter Contact Information Below</h1><?= render_form((string)($member['plan_settings']['dashboard_contact_form'] ?: 'member_contact_details_form'), ['member_id'=>$member['user_id']]) ?></div>
   <script>
   (function(){
     var input=document.querySelector('input[name="gmap"]');

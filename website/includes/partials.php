@@ -18,22 +18,37 @@ function render_member_card(array $m): string {
 
 /** One row of the Search Directory results. */
 function render_member_result(array $m): string {
-    global $site;
+    global $site, $pdo;
     $id = (int)$m['user_id'];
     $phone = trim((string)$m['phone_number']);
+    $planSettings = membership_settings_for($pdo, (int)($m['subscription_id'] ?? 0));
+    $highlight = !empty($planSettings['highlight_enabled']);
+    $borderColor = preg_match('/^#[0-9a-f]{6}$/i', (string)($planSettings['highlight_border_color'] ?? '')) ? $planSettings['highlight_border_color'] : '#88d2b6';
+    $textColor = preg_match('/^#[0-9a-f]{6}$/i', (string)($planSettings['highlight_text_color'] ?? '')) ? $planSettings['highlight_text_color'] : '#547c9d';
+    $borderWidth = min(12, max(0, (int)($planSettings['highlight_border_width'] ?? 0)));
+    $borderRadius = min(40, max(0, (int)($planSettings['highlight_border_radius'] ?? 0)));
+    $highlightSize = min(48,max(10,(int)($planSettings['highlight_font_size']??16)));
+    $highlightPosition=(string)($planSettings['highlight_position']??'Across Photo');
+    $badge = trim((string)($planSettings['search_badge'] ?? ''));
+    $badgeUrl = $badge === '' ? '' : (preg_match('#^https?://#i', $badge) ? $badge : site_url(ltrim($badge, '/')));
+    static $viewerSettings = null;
+    if ($viewerSettings === null) $viewerSettings = !empty($_SESSION['member_id']) ? (array)(member_account_data()['plan_settings'] ?? []) : [];
+    $saveEnabled = empty($_SESSION['member_id']) || !empty($viewerSettings['bookmark_favorites']);
     ob_start(); ?>
-    <article class="result">
-        <img class="result-avatar" src="<?= e(!empty($m['profile_photo']) ? (preg_match('#^https?://#i', $m['profile_photo']) ? $m['profile_photo'] : site_url($m['profile_photo'])) : (!empty($m['company_logo']) ? (preg_match('#^https?://#i', $m['company_logo']) ? $m['company_logo'] : site_url($m['company_logo'])) : asset_url('images/avatar.svg'))) ?>" alt="<?= e(member_name($m)) ?>" width="176" height="176">
+    <article class="result<?= $highlight ? ' membership-highlight' : '' ?>" style="<?= $highlight ? '--highlight-color:'.e($borderColor).';--highlight-width:'.min(5,max(2,$borderWidth)).'px;--highlight-radius:'.(int)$borderRadius.'px' : '' ?>">
+        <div class="result-avatar-wrap"><img class="result-avatar" src="<?= e(!empty($m['profile_photo']) ? (preg_match('#^https?://#i', $m['profile_photo']) ? $m['profile_photo'] : site_url($m['profile_photo'])) : (!empty($m['company_logo']) ? (preg_match('#^https?://#i', $m['company_logo']) ? $m['company_logo'] : site_url($m['company_logo'])) : asset_url('images/avatar.svg'))) ?>" alt="<?= e(member_name($m)) ?>" width="176" height="176"><?php if($highlight&&$highlightPosition==='Across Photo'&&trim((string)($planSettings['highlight_text']??''))!==''): ?><span class="membership-highlight-label" style="color:<?=e($textColor)?>;font-size:<?=$highlightSize?>px"><?=e((string)$planSettings['highlight_text'])?></span><?php endif; ?></div>
         <div class="result-main">
-            <h2><a href="<?= e(site_url('search.php?listing=' . $id)) ?>"><?= e(member_name($m)) ?></a></h2>
+            <?php if($highlight&&$highlightPosition==='Above Listing'&&trim((string)($planSettings['highlight_text']??''))!==''): ?><span class="membership-highlight-label" style="color:<?=e($textColor)?>;font-size:<?=$highlightSize?>px"><?=e((string)$planSettings['highlight_text'])?></span><?php endif; ?>
+            <h2><a href="<?= e(site_url('search.php?listing=' . $id)) ?>"><?= e(member_name($m)) ?></a><?php if($badgeUrl): ?><img class="membership-search-badge" src="<?=e($badgeUrl)?>" alt="Membership badge" loading="lazy"><?php endif; ?></h2>
+            <?php if($highlight&&$highlightPosition==='Below Listing'&&trim((string)($planSettings['highlight_text']??''))!==''): ?><span class="membership-highlight-label" style="color:<?=e($textColor)?>;font-size:<?=$highlightSize?>px"><?=e((string)$planSettings['highlight_text'])?></span><?php endif; ?>
             <?php if (trim((string)$m['company']) !== ''): ?><div class="result-company"><?php if (!empty($m['company_logo'])): ?><img class="result-company-logo" src="<?= e(preg_match('#^https?://#i', $m['company_logo']) ? $m['company_logo'] : site_url($m['company_logo'])) ?>" alt="" loading="lazy"><?php endif; ?><?= e($m['company']) ?></div><?php endif; ?>
             <?php if (!empty($m['category_name'])): ?><div class="result-company"><?= e($m['category_name']) ?><?php if (!empty($m['service_names'])): ?> · <?= e($m['service_names']) ?><?php endif; ?></div><?php endif; ?>
             <div class="result-loc"><i class="fa fa-map-marker"></i><?= e(member_location_long($m)) ?></div>
         </div>
-        <button class="save-btn" type="button" data-save-member="<?= $id ?>" aria-pressed="false"><i class="fa fa-bookmark"></i> SAVE</button>
+        <?php if($saveEnabled): ?><button class="save-btn" type="button" data-save-member="<?= $id ?>" aria-pressed="false"><i class="fa fa-bookmark"></i> SAVE</button><?php endif; ?>
         <div class="result-actions">
             <a class="btn btn-primary" href="<?= e(site_url('search.php?listing=' . $id)) ?>">View Listing</a>
-            <a class="btn btn-dark" href="<?= e(site_url('member-message.php?member=' . $id)) ?>">Send Message</a>
+            <?php if(!empty($planSettings['profile_messages'])): ?><a class="btn btn-dark" href="<?= e(site_url('member-message.php?member=' . $id)) ?>">Send Message</a><?php endif; ?>
             <?php if ($phone !== ''): ?>
                 <button class="btn btn-outline" type="button" data-reveal-phone="<?= e($phone) ?>"><i class="fa fa-phone"></i> See Phone Number</button>
             <?php endif; ?>

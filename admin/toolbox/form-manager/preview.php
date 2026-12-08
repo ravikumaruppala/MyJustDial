@@ -46,7 +46,7 @@ $renderField = static function (array $field) use ($fieldData, $pdo): string {
     $type = $aliases[$normalizedType] ?? $originalType;
     $label = e($field['field_text']);
     $fieldText = trim((string)$field['field_text']);
-    if (preg_match('/\[widget=([^\]\r\n]+)\]/i', $fieldText)) {
+    if (formFieldInternalType($originalType) === 'html' && preg_match('/\[widget=([^\]\r\n]+)\]/i', $fieldText)) {
         $renderedWidgets = preg_replace_callback('/\[widget=([^\]\r\n]+)\]/i', static function (array $match) use ($pdo): string {
             return render_database_widget($pdo, $match[1]);
         }, $fieldText);

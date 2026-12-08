@@ -13,8 +13,18 @@ function do_shortcodes(string $content, array $options = []): string {
     $pdo = null;
     try { $pdo = $GLOBALS['pdo'] ?? null; } catch (Throwable $e) { $pdo = null; }
     if ($pdo instanceof PDO) {
-        $content = preg_replace_callback('/\[widget=([^\]\r\n]+)\]/', static function (array $m) use ($pdo): string {
-            return render_database_widget($pdo, $m[1]);
+        require_once __DIR__ . '/../../includes/sidebar_manager.php';
+        require_once __DIR__ . '/../../includes/menu_manager.php';
+        $content = preg_replace_callback('/\[sidebar=([^\]\r\n]+)\]/', static function (array $m) use ($pdo): string {
+            return render_database_sidebar($pdo, trim($m[1]));
+        }, $content);
+        $content = render_menu_shortcodes($pdo, $content);
+        $allowDefaultWidgets = !empty($options['allow_default_widgets']);
+        $wrapWidget = $options['wrap_widget'] ?? null;
+        $content = preg_replace_callback('/\[widget=([^\]\r\n]+)\]/', static function (array $m) use ($pdo, $allowDefaultWidgets, $wrapWidget): string {
+            $name = trim($m[1]);
+            $html = render_database_widget($pdo, $name, [], $allowDefaultWidgets);
+            return $html !== '' && $wrapWidget ? $wrapWidget($name, $html) : $html;
         }, $content);
     }
     return $content;

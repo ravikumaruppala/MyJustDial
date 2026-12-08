@@ -1,5 +1,10 @@
 <?php
 require __DIR__ . '/../includes/bootstrap.php';
+require_once __DIR__ . '/../website/includes/mailer.php';
+require_once __DIR__ . '/../website/includes/email_templates.php';
+$mailSettingsPath = __DIR__ . '/../config/mail.php';
+$mailReady = false;
+if (is_file($mailSettingsPath)) { $mailSettings = require $mailSettingsPath; $mailReady = is_array($mailSettings) && !empty($mailSettings['username']) && !empty($mailSettings['app_password']); }
 
 $message = '';
 $error = '';
@@ -39,9 +44,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     } else {
         $email = filter_var(trim((string)($_POST['email'] ?? '')), FILTER_VALIDATE_EMAIL);
         if ($email) {
-            $stmt = $pdo->prepare("SELECT admin_id FROM administrators WHERE email=? AND status='active' LIMIT 1");
+            $stmt = $pdo->prepare("SELECT admin_id,admin_name FROM administrators WHERE email=? AND status='active' LIMIT 1");
             $stmt->execute([$email]);
-            $id = (int)$stmt->fetchColumn();
+            $admin = $stmt->fetch(PDO::FETCH_ASSOC)?:[];
+            $id = (int)($admin['admin_id']??0);
             if ($id > 0 && tableExists($pdo, 'users_meta')) {
                 $raw = bin2hex(random_bytes(32));
                 $hash = hash('sha256',$raw);
@@ -51,10 +57,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $meta->execute([$id,'admin_reset_token',$hash,$now]);
                 $meta->execute([$id,'admin_reset_expires',(string)(time()+3600),$now]);
                 $url = rtrim($config['base_url'],'/') . '/admin/forgot-password.php?token=' . urlencode($raw);
-                $host = preg_replace('/[^a-z0-9.-]/i','',(string)($_SERVER['HTTP_HOST'] ?? 'localhost'));
-                $from = 'noreply@' . ($host ?: 'localhost');
                 $body = "A password reset was requested for your administrator account.\n\nOpen this link within one hour:\n".$url."\n\nIf you did not request this, ignore this email.";
-                @mail($email,'MyJustDial administrator password reset',$body,"From: ".$from);
+                if (!send_email_template($pdo,'admin-password-reset',$email,['first_name'=>(string)($admin['admin_name']??'Administrator'),'full_name'=>(string)($admin['admin_name']??'Administrator'),'email'=>$email,'reset_url'=>$url], 'MyJustDial administrator password reset', $body)) {
+                    error_log('Administrator password reset email could not be delivered. Check config/mail.php and the SMTP connection.');
+                }
             }
         }
         $message = 'If an active administrator account matches that email and mail delivery is configured, a reset link has been sent.';
@@ -72,6 +78,7 @@ $base = e($config['base_url']);
 </head><body class="lg-page">
 <main class="lg-card">
 <h1>Reset Administrator Password</h1>
+<?php if (!$mailReady): ?><p class="lg-sub">Email delivery is not configured. Create config/mail.php from config/mail.example.php and add the SMTP account credentials.</p><?php endif; ?>
 <?php if ($message): ?><div class="lg-alert" role="status"><?= e($message) ?></div><?php endif; ?>
 <?php if ($error): ?><div class="lg-alert" role="alert"><?= e($error) ?></div><?php endif; ?>
 <?php if ($resetAdminId > 0 && $token !== ''): ?>

@@ -11,6 +11,35 @@ function membership_plan_name(int $subscriptionId): string {
     return 'Membership';
 }
 
+function membership_billing_options(array $plan): array {
+    $monthly = (float)($plan['monthly'] ?? 0);
+    $yearly = (float)($plan['yearly'] ?? 0);
+    $settings = (array)($plan['settings'] ?? []);
+    $all = [
+        'monthly' => ['label'=>'Monthly', 'amount'=>$monthly],
+        'quarterly' => ['label'=>'Quarterly', 'amount'=>((float)($settings['quarterly_amount'] ?? 0) > 0 ? (float)$settings['quarterly_amount'] : $monthly * 3)],
+        'semiannually' => ['label'=>'Semi-Annually', 'amount'=>((float)($settings['semiannually_amount'] ?? 0) > 0 ? (float)$settings['semiannually_amount'] : $monthly * 6)],
+        'annually' => ['label'=>'Annually', 'amount'=>$yearly],
+        'biennially' => ['label'=>'Every two years', 'amount'=>((float)($settings['biennially_amount'] ?? 0) > 0 ? (float)$settings['biennially_amount'] : $yearly * 2)],
+        'triennially' => ['label'=>'Every three years', 'amount'=>((float)($settings['triennially_amount'] ?? 0) > 0 ? (float)$settings['triennially_amount'] : $yearly * 3)],
+    ];
+    $terms = (array)($settings['billing_terms'] ?? array_keys($all));
+    $terms = array_values(array_intersect(array_keys($all), array_map('strval', $terms)));
+    if (!$terms) $terms = array_keys($all);
+    return array_intersect_key($all, array_flip($terms));
+}
+
+function membership_is_paid(array $plan): bool {
+    return ($plan['settings']['account_type'] ?? (((float)($plan['monthly']??0)>0 || (float)($plan['yearly']??0)>0)?'paid':'free')) === 'paid';
+}
+function membership_default_cycle(array $plan): string {
+    $options=membership_billing_options($plan); $preferred=$plan['settings']['preferred_payment_term']??'annually';
+    return isset($options[$preferred]) ? $preferred : (isset($options['annually'])?'annually':(string)array_key_first($options));
+}
+function membership_signup_setup_fee(array $plan): float {
+    return max(0, (float)($plan['settings']['signup_setup_fee'] ?? 20));
+}
+
 function ensure_membership_payment_table(PDO $pdo): void {
     $pdo->exec("CREATE TABLE IF NOT EXISTS membership_payment_orders (
       membership_payment_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
@@ -68,10 +97,11 @@ function start_paid_signup(PDO $pdo, array $form, array $values, array $ctx): ar
     ensure_membership_payment_table($pdo);
     $planKey = (string)($ctx['plan_key'] ?? '');
     $plan = plan_by_key($planKey);
-    if (!$plan || $planKey === 'free') throw new RuntimeException('Choose a paid membership plan before checkout.');
+    if (!$plan || !membership_is_paid($plan) || !empty($plan['settings']['signup_disabled'])) throw new RuntimeException('Choose a paid membership plan before checkout.');
     $cycle = (string)($values['billing_cycle'] ?? '');
-    if (!in_array($cycle, ['monthly','yearly'], true)) throw new RuntimeException('Choose monthly or yearly billing.');
-    $rupees = (float)($plan[$cycle] ?? 0);
+    $billingOptions = membership_billing_options($plan);
+    if (!isset($billingOptions[$cycle])) throw new RuntimeException('Choose a valid billing period.');
+    $rupees = (float)$billingOptions[$cycle]['amount'] + membership_signup_setup_fee($plan);
     $amount = (int)round($rupees * 100);
     if ($amount < 100) throw new RuntimeException('The selected plan price is not configured.');
     $email = value_by_type($form, $values, 'email');
@@ -137,6 +167,8 @@ function verify_paid_signup(PDO $pdo, array $post): array {
         if ($q->rowCount() !== 1) throw new RuntimeException('This payment was already processed.');
         $result = save_submission($pdo, $form, $payload, [
             'plan_id' => (int)$pending['subscription_id'], 'plan_name' => membership_plan_name((int)$pending['subscription_id']),
+            'signup_status'=>(int)(membership_settings_for($pdo,(int)$pending['subscription_id'])['signup_status']??2),
+            'signup_redirect'=>(string)(membership_settings_for($pdo,(int)$pending['subscription_id'])['signup_redirect']??'/account/home'),
             'password_hash' => $passwordHash, 'billing_cycle' => (string)$pending['billing_cycle'],
         ]);
         if (empty($result['ok'])) throw new RuntimeException((string)($result['message'] ?: 'Could not create the member account after payment.'));
@@ -144,6 +176,18 @@ function verify_paid_signup(PDO $pdo, array $post): array {
         $pdo->prepare("UPDATE membership_payment_orders SET status='paid',user_id=?,paid_at=NOW() WHERE membership_payment_id=?")
             ->execute([$userId, (int)$pending['membership_payment_id']]);
         $pdo->commit();
+        if($userId>0){
+            $planName=membership_plan_name((int)$pending['subscription_id']);
+            send_member_signup_templates($pdo,$form,$payload,['plan_id'=>(int)$pending['subscription_id']],$userId,$planName);
+            $receiptEmail=trim((string)($payload['email']??''));
+            if(filter_var($receiptEmail,FILTER_VALIDATE_EMAIL))send_email_template($pdo,'payment-receipt',$receiptEmail,[
+                'first_name'=>(string)($payload['first_name']??''),'last_name'=>(string)($payload['last_name']??''),
+                'full_name'=>trim((string)($payload['first_name']??'').' '.(string)($payload['last_name']??'')),
+                'email'=>$receiptEmail,'member_id'=>$userId,'plan_name'=>$planName,
+                'amount'=>number_format(((int)$pending['amount'])/100,2,'.','').' '.(string)$pending['currency'],
+                'transaction_id'=>$paymentId,'billing_cycle'=>(string)$pending['billing_cycle'],
+            ]);
+        }
         return $result;
     } catch (Throwable $e) {
         if ($pdo->inTransaction()) $pdo->rollBack();

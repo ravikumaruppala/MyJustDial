@@ -11,6 +11,73 @@
   var $ = function (selector, scope) { return (scope || document).querySelector(selector); };
   var $$ = function (selector, scope) { return Array.prototype.slice.call((scope || document).querySelectorAll(selector)); };
 
+  document.addEventListener('click', function (event) {
+    var toggle = event.target.closest('.mjd-password-toggle');
+    if (!toggle) return;
+    var wrapper = toggle.closest('.mjd-password-wrap');
+    var input = wrapper && wrapper.querySelector('input');
+    if (!input) return;
+    var show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    toggle.setAttribute('aria-pressed', show ? 'true' : 'false');
+    toggle.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    var icon = toggle.querySelector('i');
+    if (icon) { icon.classList.toggle('fa-eye', !show); icon.classList.toggle('fa-eye-slash', show); }
+  });
+
+  // Keep the signup order summary synchronized with the server-priced billing cycle.
+  document.querySelectorAll('.signup-summary').forEach(function (summary) {
+    var form = summary.closest('.signup-card') && summary.closest('.signup-card').querySelector('.mjd-form');
+    var cycle = form && form.querySelector('[name="billing_cycle"]');
+    if (!cycle) return;
+    var promoField = form.querySelector('[data-field="promo_code"]');
+    var promoSlot = summary.closest('.signup-payment') && summary.closest('.signup-payment').querySelector('[data-promo-slot]');
+    if (promoField && promoSlot) promoSlot.insertBefore(promoField, promoSlot.firstChild);
+    function updateSummary() {
+      var prices = {};
+      try { prices = JSON.parse(summary.getAttribute('data-billing-prices') || '{}'); } catch (ignore) {}
+      var selectedCycle = cycle.value.toLowerCase();
+      var amount = Number(prices[selectedCycle]) || 0;
+      var setupFee = Number(summary.getAttribute('data-setup-fee')) || 0;
+      var money = summary.getAttribute('data-currency') + amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      var cycleLabel = summary.querySelector('[data-order-cycle]');
+      var subtotal = summary.querySelector('[data-order-subtotal]');
+      var total = summary.querySelector('[data-order-total]');
+      if (cycleLabel) cycleLabel.textContent = cycle.options && cycle.options[cycle.selectedIndex] ? cycle.options[cycle.selectedIndex].text : selectedCycle;
+      if (subtotal) subtotal.textContent = money;
+      if (total) total.textContent = summary.getAttribute('data-currency') + (amount + setupFee).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+    if (cycle.type === 'radio') {
+      cycle = form.querySelectorAll('[name="billing_cycle"]');
+      function updateSelected() {
+        var selected = form.querySelector('[name="billing_cycle"]:checked');
+        if (!selected) return;
+        var original = cycle;
+        cycle = selected;
+        updateSummary();
+        cycle = original;
+      }
+      cycle.forEach(function (radio) { radio.addEventListener('change', updateSelected); });
+      updateSelected();
+      var displayNames = { monthly:'Monthly', quarterly:'Quarterly', semiannually:'Semi-Annually', annually:'Annually', biennially:'Every two years', triennially:'Every three years' };
+      var summaryPrices = {};
+      try { summaryPrices = JSON.parse(summary.getAttribute('data-billing-prices') || '{}'); } catch (ignorePrices) {}
+      cycle.forEach(function (radio) {
+        var label = radio.closest('label');
+        var text = label && label.querySelector('.mjd-choice-label');
+        if (!text) return;
+        var amount = Number(summaryPrices[radio.value]) || 0;
+        var months = {monthly:1,quarterly:3,semiannually:6,annually:12,biennially:24,triennially:36};
+        var baseline = Number(summaryPrices.monthly) * months[radio.value];
+        var saving = baseline > amount ? Math.floor((baseline-amount)/baseline*100) : 0;
+        text.textContent = (displayNames[radio.value] || radio.value) + ': ' + summary.getAttribute('data-currency') + amount.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (saving ? ' (Save '+saving+'%)' : '');
+      });
+      return;
+    }
+    cycle.addEventListener('change', updateSummary);
+    updateSummary();
+  });
+
   /* ================= 1. Navigation (hamburger on small screens) ================= */
   var navToggle = $('.nav-toggle');
   var navList = $('#navList');

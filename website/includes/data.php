@@ -13,7 +13,10 @@ function member_listing_condition(): string {
     global $pdo;
     $condition = "u.active = :active AND (u.profession_id > 0 OR u.company <> '')";
     if (isset($pdo) && tableExists($pdo, 'membership_plan_settings')) {
-        $condition .= " AND NOT EXISTS (SELECT 1 FROM membership_plan_settings mps WHERE mps.subscription_id=u.subscription_id AND mps.is_active=1 AND (JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.searchable'))='false' OR (" . (empty($_SESSION['member_id']) ? "JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.visitor_search'))='false'" : '0=1') . ')))';
+        $anonymous = empty($_SESSION['member_id']);
+        $condition .= " AND NOT EXISTS (SELECT 1 FROM membership_plan_settings mps WHERE mps.subscription_id=u.subscription_id AND mps.is_active=1 AND (JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.searchable'))='false' OR JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.members_only_access'))='hidden'";
+        if ($anonymous) $condition .= " OR JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.visitor_search'))='false' OR JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.members_only_access'))='members'";
+        $condition .= '))';
     }
     return $condition;
 }
@@ -58,6 +61,19 @@ function search_members(PDO $pdo, array $f, int $page, int $perPage): array {
         $where[] = 'u.profession_id = :cat';
         $params[':cat'] = (int)$f['category'];
     }
+    if ((int)($f['plan_id'] ?? 0) > 0) {
+        $where[] = 'u.subscription_id = :plan_id';
+        $params[':plan_id'] = (int)$f['plan_id'];
+    }
+    if (!empty($_SESSION['member_id'])) {
+        $viewer=member_account_data();$selectedPlans=array_values(array_filter(array_map('intval',(array)($viewer['plan_settings']['hidden_members']??[])),static fn($id)=>$id>0));
+        if($selectedPlans){
+            $availablePlans=membership_plan_rows($pdo,true);$enabledPlans=[];foreach($availablePlans as $planRow)if((int)$planRow['subscription_id']!==(int)$viewer['subscription_id'])$enabledPlans[]=(int)$planRow['subscription_id'];
+            if(count(array_intersect($selectedPlans,$enabledPlans))<count($enabledPlans)){$marks=[];foreach($selectedPlans as $idx=>$planId){$marker=':hidden_plan_'.$idx;$marks[]=$marker;$params[$marker]=$planId;}$where[]='u.subscription_id IN ('.implode(',',$marks).')';}
+        }
+    }
+    $where[] = "NOT EXISTS (SELECT 1 FROM membership_plan_settings hide_parent_plan WHERE hide_parent_plan.subscription_id=u.subscription_id AND hide_parent_plan.is_active=1 AND JSON_UNQUOTE(JSON_EXTRACT(hide_parent_plan.settings_json,'$.hide_parent_account'))='true' AND EXISTS (SELECT 1 FROM users_data sub_member WHERE sub_member.parent_id=u.user_id AND sub_member.active=:child_active))";
+    $params[':child_active']=(int)$site['member_active'];
     if ((int)($f['sub'] ?? 0) > 0 && tableExists($pdo, 'rel_services')) {
         $where[] = 'EXISTS (SELECT 1 FROM rel_services r JOIN list_services s ON s.service_id=r.service_id WHERE r.user_id = u.user_id AND (r.service_id = :sub OR s.master_id = :sub_child))';
         $params[':sub'] = (int)$f['sub'];
@@ -78,7 +94,8 @@ function search_members(PDO $pdo, array $f, int $page, int $perPage): array {
     $orderBy = $orders[$f['sort'] ?? ''] ?? 'u.featured DESC, u.user_id ASC';
     if (tableExists($pdo, 'membership_plan_settings')) {
         $planPriority = "(SELECT COALESCE(CAST(JSON_UNQUOTE(JSON_EXTRACT(mps.settings_json, '$.search_priority')) AS SIGNED),0) FROM membership_plan_settings mps WHERE mps.subscription_id=u.subscription_id AND mps.is_active=1 LIMIT 1)";
-        $orderBy = $planPriority . ' DESC, ' . $orderBy;
+        // A lower configured priority number is ranked first (0 is highest).
+        $orderBy = $planPriority . ' ASC, ' . $orderBy;
     }
     $whereSql = implode(' AND ', $where);
 
@@ -124,19 +141,21 @@ function get_member(PDO $pdo, int $id): ?array {
     $row = $stmt->fetch();
     if (!$row) return null;
     $planSettings=membership_settings_for($pdo,(int)$row['subscription_id']);
-    if (empty($planSettings['searchable']) || (empty($_SESSION['member_id']) && empty($planSettings['visitor_search']))) return null;
+    $access = (string)($planSettings['members_only_access'] ?? 'public');
+    if (empty($planSettings['searchable']) || $access === 'hidden' || (empty($_SESSION['member_id']) && (empty($planSettings['visitor_search']) || $access === 'members'))) return null;
     $row['plan_settings']=$planSettings;
     $row['profile_photo'] = '';
     $row['company_logo'] = '';
+    $row['cover_photo'] = '';
     if (tableExists($pdo, 'users_photo')) {
-        $photo = $pdo->prepare("SELECT type,file FROM users_photo WHERE user_id=? AND type IN ('photo','logo') ORDER BY photo_id DESC");
+        $photo = $pdo->prepare("SELECT type,file FROM users_photo WHERE user_id=? AND type IN ('photo','logo','cover_photo') ORDER BY photo_id DESC");
         $photo->execute([$id]);
-        foreach ($photo->fetchAll(PDO::FETCH_ASSOC) as $image) if ($row[$image['type'] === 'logo' ? 'company_logo' : 'profile_photo'] === '') $row[$image['type'] === 'logo' ? 'company_logo' : 'profile_photo'] = (string)$image['file'];
+        foreach ($photo->fetchAll(PDO::FETCH_ASSOC) as $image) { $key=$image['type']==='logo'?'company_logo':($image['type']==='cover_photo'?'cover_photo':'profile_photo'); if ($row[$key]==='') $row[$key]=(string)$image['file']; }
     }
     if (tableExists($pdo, 'users_meta')) {
-        $meta = $pdo->prepare("SELECT `key`,`value` FROM users_meta WHERE `database`='users_data' AND database_id=? AND `key` IN ('profile_photo','company_logo') ORDER BY meta_id DESC");
+        $meta = $pdo->prepare("SELECT `key`,`value` FROM users_meta WHERE `database`='users_data' AND database_id=? AND `key` IN ('profile_photo','company_logo','cover_photo') ORDER BY meta_id DESC");
         $meta->execute([$id]);
-        foreach ($meta->fetchAll(PDO::FETCH_ASSOC) as $image) { $key = $image['key'] === 'company_logo' ? 'company_logo' : 'profile_photo'; if ($row[$key] === '') $row[$key] = (string)$image['value']; }
+        foreach ($meta->fetchAll(PDO::FETCH_ASSOC) as $image) { $key = $image['key'] === 'company_logo' ? 'company_logo' : ($image['key']==='cover_photo'?'cover_photo':'profile_photo'); if ($row[$key] === '') $row[$key] = (string)$image['value']; }
     }
     if ($row['profile_photo'] === '' && tableExists($pdo, 'users_meta')) {
         $meta = $pdo->prepare("SELECT `value` FROM users_meta WHERE `database`='users_data' AND database_id=? AND `key`='profile_photo' ORDER BY meta_id DESC LIMIT 1");
@@ -165,6 +184,9 @@ function search_posts(PDO $pdo, array $f, int $page, int $perPage): array {
     if (!tableExists($pdo, 'data_posts')) { return ['rows' => [], 'total' => 0]; }
     $where  = ["p.post_status = 1", "p.post_title <> ''"];
     $params = [];
+    if (empty($_SESSION['member_id']) && tableExists($pdo, 'membership_plan_settings')) {
+        $where[] = "NOT EXISTS (SELECT 1 FROM users_data post_owner JOIN membership_plan_settings post_plan ON post_plan.subscription_id=post_owner.subscription_id AND post_plan.is_active=1 WHERE post_owner.user_id=p.user_id AND JSON_UNQUOTE(JSON_EXTRACT(post_plan.settings_json,CONCAT('$.post_permissions.',p.data_id,'.visibility')))='members')";
+    }
     if (($f['keyword'] ?? '') !== '') {
         $where[] = '(p.post_title LIKE :k1 OR p.post_caption LIKE :k2 OR p.post_content LIKE :k3 OR p.post_tags LIKE :k4)';
         foreach (['k1', 'k2', 'k3', 'k4'] as $key) { $params[':' . $key] = '%' . $f['keyword'] . '%'; }
@@ -188,7 +210,11 @@ function search_posts(PDO $pdo, array $f, int $page, int $perPage): array {
 /** One published article by id, or null. */
 function get_post(PDO $pdo, int $id): ?array {
     if (!tableExists($pdo, 'data_posts')) { return null; }
-    $stmt = $pdo->prepare("SELECT p.* FROM data_posts p WHERE p.post_status = 1 AND p.post_id = :id LIMIT 1");
+    $visibility = '';
+    if (empty($_SESSION['member_id']) && tableExists($pdo, 'membership_plan_settings')) {
+        $visibility = " AND NOT EXISTS (SELECT 1 FROM users_data post_owner JOIN membership_plan_settings post_plan ON post_plan.subscription_id=post_owner.subscription_id AND post_plan.is_active=1 WHERE post_owner.user_id=p.user_id AND JSON_UNQUOTE(JSON_EXTRACT(post_plan.settings_json,CONCAT('$.post_permissions.',p.data_id,'.visibility')))='members')";
+    }
+    $stmt = $pdo->prepare("SELECT p.* FROM data_posts p WHERE p.post_status = 1 AND p.post_id = :id" . $visibility . " LIMIT 1");
     $stmt->execute([':id' => $id]);
     $row = $stmt->fetch();
     return $row ?: null;

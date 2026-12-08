@@ -422,8 +422,6 @@
     var s = f.settings || {};
     if (s.inputView === false) return '';
     var t = f.type;
-    var widgetMatch = /^\s*\[widget=([^\]\r\n]+)\]\s*$/i.exec(String(f.label || ''));
-    if (widgetMatch) return pvWidget(widgetMatch[1].trim());
     if (t === 'section') return '<div class="pv-section"><h2>' + esc(f.label) + '</h2></div>';
     if (t === 'honeypot' || t === 'hidden') return '';
     if (t === 'submit') return '<div class="pv-field"><button type="button" class="pv-submit" disabled>' + esc(f.label || 'Submit') + '</button></div>';

@@ -128,6 +128,7 @@ function ensure_widget_manager_record(PDO $pdo, string $name, string $shortCode,
     if (widget_manager_meta($pdo, $widgetId, WIDGET_MANAGER_STATUS_META) === null) {
         set_widget_manager_meta($pdo, $widgetId, WIDGET_MANAGER_STATUS_META, 'enabled');
     }
+    add_widget_shortcode_alias($pdo, $widgetId, $shortCode);
 }
 
 function ensure_widget_manager_records(PDO $pdo): void
@@ -146,11 +147,38 @@ function ensure_widget_manager_records(PDO $pdo): void
     $fieldGHtml = '<div class="mjd-form-field"><label>Additional Details<textarea name="additional_details"></textarea></label></div>';
     $fieldEHtml = '<div class="mjd-formfields-e">[widget=formfieldsa][widget=formfieldsb][widget=formfieldsc]<div class="mjd-formfields-e-field4" hidden>[widget=formfieldf]</div><div class="mjd-formfields-e-field5" hidden>[widget=formfieldsg]</div></div>';
     $fieldEJs = ensure_widget_javascript_tags('document.querySelectorAll(".mjd-formfields-e").forEach(function(root){var select=root.querySelector(".mjd-service-type"),field4=root.querySelector(".mjd-formfields-e-field4"),field5=root.querySelector(".mjd-formfields-e-field5");if(!select||!field4||!field5)return;function update(){var show=select.value==="other";field4.hidden=!show;field5.hidden=!show;var company=field4.querySelector("input"),details=field5.querySelector("textarea");if(company)company.required=show;if(details)details.required=show;}select.addEventListener("change",update);update();});');
+    $sidebarWidgetCss = '.mjd-sidebar-widget{box-sizing:border-box;margin:0 0 18px;padding:20px;border:1px solid #e4e8ed;border-radius:12px;background:#fff;box-shadow:0 4px 12px rgba(16,24,40,.06)}.mjd-sidebar-widget h2,.mjd-sidebar-widget h3{margin:0 0 12px;font-size:20px}.mjd-sidebar-widget p{margin:0 0 12px}.mjd-sidebar-widget label{display:block;margin:0 0 6px;font-weight:600}.mjd-sidebar-widget input,.mjd-sidebar-widget select{box-sizing:border-box;width:100%;min-height:42px;margin:0 0 12px;padding:9px 11px;border:1px solid #ccd4dc;border-radius:7px;font:inherit}.mjd-sidebar-widget button,.mjd-sidebar-widget .mjd-sidebar-button{display:inline-block;width:100%;padding:11px 14px;border:0;border-radius:7px;background:#0874bd;color:#fff;text-align:center;text-decoration:none;font:600 15px Arial,sans-serif;cursor:pointer}.mjd-sidebar-widget .mjd-sidebar-muted{color:#667085;font-size:14px}.mjd-sidebar-widget ul{margin:0;padding-left:20px}.mjd-sidebar-widget li{margin:0 0 7px}.mjd-sidebar-share{display:flex;flex-wrap:wrap;gap:8px}.mjd-sidebar-share a{padding:7px 10px;border-radius:6px;background:#eef4f8;color:#135c8e;text-decoration:none}';
+    $sidebarWidgets = [
+        ['Search Module - Keyword_Location','<section class="mjd-sidebar-widget"><h3>Find Members</h3><form action="search.php" method="get"><label for="mjd-keyword">What do you need?</label><input id="mjd-keyword" name="keyword" placeholder="Name or keyword"><label for="mjd-location">Search by location</label><input id="mjd-location" name="location" placeholder="City or postal code"><button type="submit">Search Now</button></form></section>'],
+        ['Module - Global Website Search','<section class="mjd-sidebar-widget"><h3>Search Website</h3><form action="search.php" method="get"><label class="sr-only" for="mjd-site-keyword">Search by keyword</label><input id="mjd-site-keyword" name="keyword" placeholder="Search by keyword"><button type="submit">Search Now</button></form></section>'],
+        ['Banner - Responsive Size','<section class="mjd-sidebar-widget"><h3>Grow Your Business</h3><p>Get discovered by customers searching for local professionals.</p><a class="mjd-sidebar-button" href="membership-plans.php">Get Listed Today</a></section>'],
+        ['Module - Posted by Author Snapshot','<section class="mjd-sidebar-widget"><h3>About the Author</h3><p class="mjd-sidebar-muted">Explore more community articles and member stories.</p><a href="blog.php">Browse all articles</a></section>'],
+        ['Module - Post Location Map','<section class="mjd-sidebar-widget"><h3>Find Local Members</h3><p class="mjd-sidebar-muted">Search member listings by city or postal code.</p><a href="search.php">Open directory search</a></section>'],
+        ['Module - Post Meta Details v2.0','<section class="mjd-sidebar-widget"><h3>Explore the Blog</h3><p>Read practical updates and stories from our community.</p><a href="blog.php">More articles</a></section>'],
+        ['Display - Related Posts by Category','<section class="mjd-sidebar-widget"><h3>Related Articles</h3><p class="mjd-sidebar-muted">Browse the latest articles from our community.</p><a href="blog.php">View all articles</a></section>'],
+        ['Module - Social Share','<section class="mjd-sidebar-widget"><h3>Share This Page</h3><div class="mjd-sidebar-share"><a target="_blank" rel="noopener" data-mjd-share="facebook" href="https://www.facebook.com/sharer/sharer.php">Facebook</a><a target="_blank" rel="noopener" data-mjd-share="linkedin" href="https://www.linkedin.com/sharing/share-offsite/">LinkedIn</a><a href="#" data-mjd-copy-page>Copy link</a></div></section>'],
+        ['Module - Member Contact Form','<section class="mjd-sidebar-widget"><h3>Contact this Member</h3>[form=member_message_form]</section>'],
+        ['Module - Member Related Searches','<section class="mjd-sidebar-widget"><h3>Related Searches</h3><ul><li><a href="search.php">Browse all members</a></li><li><a href="search.php?sort=name">Browse by name</a></li></ul></section>'],
+        ['Search Module - Dynamic Sidebar Search','<section class="mjd-sidebar-widget"><h3>Find Members</h3><form action="search.php" method="get"><label for="mjd-dynamic-keyword">What do you need?</label><input id="mjd-dynamic-keyword" name="keyword" placeholder="Name or keyword"><label for="mjd-dynamic-location">Search by location</label><input id="mjd-dynamic-location" name="location" placeholder="City or postal code"><button type="submit">Search Now</button></form></section>'],
+        ['Module - Newsletter Sign Up Form','<section class="mjd-sidebar-widget"><h3>Join Our Newsletter</h3><p class="mjd-sidebar-muted">Get updates and helpful information from our community.</p><a class="mjd-sidebar-button" href="form.php?name=newsletter_modal_signup">Sign Up</a></section>'],
+        ['Module - Member Join Offer','<section class="mjd-sidebar-widget"><h3>Join Our Community</h3><ol><li>Register an account</li><li>Create a searchable listing</li><li>Connect with more clients</li></ol><a class="mjd-sidebar-button" href="membership-plans.php">Get Listed Today</a></section>'],
+    ];
+    $sidebarWidgetJs = 'document.querySelectorAll(".mjd-sidebar-widget").forEach(function(root){var current=encodeURIComponent(location.href);root.querySelectorAll("[data-mjd-share]").forEach(function(link){var network=link.getAttribute("data-mjd-share");link.href=network==="facebook"?"https://www.facebook.com/sharer/sharer.php?u="+current:"https://www.linkedin.com/sharing/share-offsite/?url="+current;});var copy=root.querySelector("[data-mjd-copy-page]");if(copy)copy.addEventListener("click",function(event){event.preventDefault();if(navigator.clipboard)navigator.clipboard.writeText(location.href).then(function(){copy.textContent="Link copied";},function(){window.prompt("Copy this link",location.href);});else window.prompt("Copy this link",location.href);});});';
+    foreach ($sidebarWidgets as [$name, $html]) {
+        $token = 'sidebar-' . strtolower(trim((string)preg_replace('/[^a-z0-9]+/i', '-', $name), '-'));
+        $ensureSidebarWidget = static function () use ($pdo, $name, $html, $sidebarWidgetCss, $sidebarWidgetJs, $token): void {
+            ensure_widget_manager_record($pdo, $name, '[widget=' . $token . ']', 'Widget (Default)', $html, $sidebarWidgetCss, $name === 'Module - Social Share' ? $sidebarWidgetJs : '', 'default');
+        };
+        $ensureSidebarWidget();
+    }
     $dHtml = '<div class="mjd-formfields-d">[widget=formfieldsa][widget=formfieldsb][widget=formfieldsc]<div class="mjd-form-field mjd-formfields-d-company" hidden><label>Company<input type="text" name="company"></label></div><div class="mjd-form-field mjd-formfields-d-details" hidden><label>Additional Details<textarea name="additional_details"></textarea></label></div></div>';
     $dJs = ensure_widget_javascript_tags('document.querySelectorAll(".mjd-formfields-d").forEach(function(root){var select=root.querySelector(".mjd-service-type"),company=root.querySelector(".mjd-formfields-d-company"),details=root.querySelector(".mjd-formfields-d-details");if(!select||!company||!details)return;function update(){var show=select.value==="other";company.hidden=!show;details.hidden=!show;company.querySelector("input").required=show;details.querySelector("textarea").required=show;}select.addEventListener("change",update);update();});');
     $customWidgets = [
-        ['Hello World', 'Widget (Default)', '<div class="mjd-hello"><h2>Hello World</h2><p>This widget is stored in the database.</p></div>', '', ''],
         ['To-Do List', 'Widget (Default)', $todoHtml, $todoCss, $todoJs],
+        ['Member Login Form', 'Widget (Default)', '<div class="mjd-member-login-form">[form=member_login]</div>', '', ''],
+        ['Member Login Panel', 'Widget (Default)', '<div class="card form-card mjd-member-login-panel"><h1>Member Login</h1>[widget=member-login-form]</div>', '', ''],
+        ['Public Site Header', 'Widget (Default)', '[public_site_header]', '', ''],
+        ['Public Site Footer', 'Widget (Default)', '[public_site_footer]', '', ''],
         ['formfieldsA', 'Widget (Default)', $fieldAHtml, $formFieldCss, ''],
         ['formfieldsB', 'Widget (Default)', $fieldBHtml, $formFieldCss, ''],
         ['formfieldsC', 'Widget (Default)', $fieldCHtml, $formFieldCss, ''],
@@ -160,7 +188,8 @@ function ensure_widget_manager_records(PDO $pdo): void
         ['formfieldsG', 'Widget (Default)', $fieldGHtml, $formFieldCss, ''],
     ];
     foreach ($customWidgets as [$name, $type, $html, $css, $javascript]) {
-        ensure_widget_manager_record($pdo, $name, '[widget=' . widget_shortcode_token($name) . ']', $type, $html, $css, $javascript, 'custom');
+        $token = ['Member Login Form'=>'member-login-form','Member Login Panel'=>'member-login-panel'][$name] ?? widget_shortcode_token($name);
+        ensure_widget_manager_record($pdo, $name, '[widget=' . $token . ']', $type, $html, $css, $javascript, 'custom');
     }
 
     $legacyFields = [
@@ -259,7 +288,7 @@ function widget_javascript_block(string $javascript): string
     return trim($javascript);
 }
 
-function render_database_widget(PDO $pdo, string $name): string
+function render_database_widget(PDO $pdo, string $name, array $widgetStack = [], bool $allowDefault = false, bool $preview = false): string
 {
     $stmt = $pdo->prepare("SELECT w.*,
         COALESCE((SELECT `value` FROM users_meta WHERE `database`='data_widgets' AND database_id=w.widget_id AND `key`=? ORDER BY meta_id DESC LIMIT 1),'enabled') AS widget_status,
@@ -274,7 +303,14 @@ function render_database_widget(PDO $pdo, string $name): string
     $shortCode = '[widget=' . $name . ']';
     $stmt->execute([WIDGET_MANAGER_STATUS_META, WIDGET_MANAGER_KIND_META, $shortCode, $name, WIDGET_MANAGER_SHORTCODE_ALIAS_META, $shortCode, $shortCode, WIDGET_MANAGER_SHORTCODE_ALIAS_META, $shortCode]);
     $widget = $stmt->fetch(PDO::FETCH_ASSOC);
-    if (!$widget || $widget['widget_status'] !== 'enabled' || $widget['manager_kind'] === 'default') return '';
+    if (!$widget) {
+        if (!$preview) return '';
+        return '<div class="mjd-widget-preview-unavailable"><strong>' . htmlspecialchars($name, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</strong><p>This widget is not configured in the current widget library.</p></div>';
+    }
+    if ((!$preview && $widget['widget_status'] !== 'enabled') || ($widget['manager_kind'] === 'default' && !$allowDefault)) return '';
+    $widgetId = (int)$widget['widget_id'];
+    if (count($widgetStack) >= 12 || in_array($widgetId, $widgetStack, true)) return '';
+    $widgetStack[] = $widgetId;
 
     $source = normalize_data_widget_source(
         (string)$widget['widget_data'],
@@ -284,11 +320,29 @@ function render_database_widget(PDO $pdo, string $name): string
     $html = $source['html'];
     $css = $source['css'];
     $javascript = $source['javascript'];
-    $html = preg_replace_callback('/\[widget=([^\]\r\n]+)\]/', static function ($match) use ($pdo): string {
-        return render_database_widget($pdo, $match[1]);
+    if (function_exists('render_public_layout_shortcodes')) {
+        $html = render_public_layout_shortcodes($html);
+    }
+    $html = preg_replace_callback('/\[form=([A-Za-z0-9_\-]+)\]/', static function (array $match) use ($pdo): string {
+        if (!function_exists('render_form')) {
+            if ($match[1] !== 'member_message_form') return '';
+            return '<form class="mjd-preview-contact-form" aria-label="Preview member contact form"><label>Name<input type="text" placeholder="Enter name"></label><label>Email<input type="email" placeholder="Enter email"></label><label>Phone<input type="tel" placeholder="Enter phone"></label><label>Message<textarea placeholder="Write a message"></textarea></label><button type="button">Send Message</button></form>';
+        }
+        $options = [];
+        if ($match[1] === 'member_message_form' && !empty($_GET['listing'])) $options['member_id'] = (int)$_GET['listing'];
+        return render_form($match[1], $options);
+    }, $html);
+    if (str_contains($html, '[menu=')) {
+        require_once __DIR__ . '/menu_manager.php';
+        $html = render_menu_shortcodes($pdo, $html);
+    }
+    $html = preg_replace_callback('/\[widget=([^\]\r\n]+)\]/', static function (array $match) use ($pdo, $widgetStack, $allowDefault, $preview): string {
+        return render_database_widget($pdo, trim($match[1]), $widgetStack, $allowDefault, $preview);
     }, $html);
 
-    $id = 'mjd-widget-' . (int)$widget['widget_id'];
+    static $renderInstance = 0;
+    $renderInstance++;
+    $id = 'mjd-widget-' . $widgetId . '-' . $renderInstance;
     return '<div id="' . $id . '" class="mjd-database-widget">' .
         widget_code_block($css, 'style') . $html .
         widget_javascript_block($javascript) . '</div>';

@@ -61,6 +61,17 @@ function render_form(string $name, array $opts = []): string {
     if (!$form['fields']) {
         return '<div class="mjd-notice">This form has no fields yet.</div>';
     }
+    if ($name === 'checkout_paid_form' && !empty($opts['plan'])) {
+        $selectedPlan = plan_by_key((string)$opts['plan']);
+        if ($selectedPlan) {
+            $billingOptions = membership_billing_options($selectedPlan);
+            foreach ($form['fields'] as &$billingField) if (($billingField['name'] ?? '') === 'billing_cycle') {
+                $billingField['options'] = implode("\n", array_keys($billingOptions));
+                $billingField['defaultValue'] = membership_default_cycle($selectedPlan);
+            }
+            unset($billingField);
+        }
+    }
 
     // One-time result of a non-JavaScript submit (messages, errors and what the visitor typed).
     $flash = $_SESSION['mjd_form_flash'][$form['name']] ?? null;
@@ -104,22 +115,24 @@ function render_form(string $name, array $opts = []): string {
             if ($phpTemplate !== '') break;
         }
     }
-    $memberPhotos = ['photo' => '', 'logo' => ''];
+    $memberPhotos = ['photo' => '', 'logo' => '', 'cover' => ''];
     if (!empty($opts['member_id']) && tableExists($pdo, 'users_photo')) {
         $photoQuery = $pdo->prepare('SELECT type,file FROM users_photo WHERE user_id=? ORDER BY photo_id DESC');
         $photoQuery->execute([(int)$opts['member_id']]);
         foreach ($photoQuery->fetchAll() as $photoRow) {
-                if (($photoRow['type'] === 'photo' && $memberPhotos['photo'] === '') || ($photoRow['type'] === 'logo' && $memberPhotos['logo'] === '')) $memberPhotos[$photoRow['type']] = (string)$photoRow['file'];
+                $photoKey = $photoRow['type'] === 'cover_photo' ? 'cover' : (string)$photoRow['type'];
+                if (isset($memberPhotos[$photoKey]) && $memberPhotos[$photoKey] === '') $memberPhotos[$photoKey] = (string)$photoRow['file'];
         }
     }
     if (!empty($opts['member_id'])) {
         if ($memberPhotos['photo'] === '') $memberPhotos['photo'] = (string)($memberValues['profile_photo'] ?? '');
         if ($memberPhotos['logo'] === '') $memberPhotos['logo'] = (string)($memberValues['company_logo'] ?? '');
+        if ($memberPhotos['cover'] === '') $memberPhotos['cover'] = (string)($memberValues['cover_photo'] ?? '');
     }
     $hasSubmit = false;
     $body = '';
     $captchaRendered = false;
-    if ($form['name'] === 'listing_additional_details_form' && !empty($opts['member_id']) && tableExists($pdo, 'list_services')) {
+    if ($form['name'] === 'listing_additional_details_form' && !empty($opts['member_id']) && !empty(membership_settings_for($pdo, (int)($memberRow['subscription_id'] ?? 0))['member_specialties']) && tableExists($pdo, 'list_services')) {
         $memberId = (int)$opts['member_id'];
         $professionId = (int)($memberRow['profession_id'] ?? 0);
         $services = [];
@@ -170,7 +183,7 @@ function render_form(string $name, array $opts = []): string {
             if ($captchaRendered) continue;
             $captchaRendered = true;
         }
-        if ($phpTemplate !== '' && (($field['type'] === 'file' && in_array($field['name'], ['profile_photo','company_logo'], true)) || $field['name'] === 'photo_upload_section' || $field['name'] === 'photo_format_notice')) continue;
+        if ($phpTemplate !== '' && (($field['type'] === 'file' && in_array($field['name'], ['profile_photo','company_logo','cover_photo'], true)) || $field['name'] === 'photo_upload_section' || $field['name'] === 'photo_format_notice')) continue;
         if ($form['name'] === 'member_login' && $field['type'] === 'submit') {
             $body .= '<p class="mjd-login-forgot"><a href="' . e(site_url('member-forgot-password.php')) . '">Forgot Password? Click to Reset Password</a></p>';
         }
@@ -188,7 +201,7 @@ function render_form(string $name, array $opts = []): string {
     }
 
     $id = 'mjd-' . $form['name'];
-    $html  = '<form class="mjd-form" id="' . e($id) . '" method="post" action="' . e(site_url('form-submit.php')) . '"'
+    $html  = '<form class="mjd-form' . (in_array($form['name'], ['checkout_paid_form','checkout_free_form'], true) ? ' row g-3' : '') . '" id="' . e($id) . '" method="post" action="' . e(site_url('form-submit.php')) . '"'
            . ' enctype="multipart/form-data" data-form="' . e($form['name']) . '" novalidate>';
     $html .= '<input type="hidden" name="csrf_token" value="' . e(csrfToken()) . '">';
     $html .= '<input type="hidden" name="mjd_form" value="' . e($form['name']) . '">';
@@ -196,7 +209,7 @@ function render_form(string $name, array $opts = []): string {
     if (!empty($opts['member_id'])) {
         $html .= '<input type="hidden" name="mjd_ctx_member" value="' . (int)$opts['member_id'] . '">';
     }
-    if ($form['name'] === 'listing_additional_details_form') $html .= '<input type="hidden" name="mjd_service_selection_present" value="1">';
+    if ($form['name'] === 'listing_additional_details_form' && !empty($opts['member_id']) && !empty(membership_settings_for($pdo, (int)($memberRow['subscription_id'] ?? 0))['member_specialties'])) $html .= '<input type="hidden" name="mjd_service_selection_present" value="1">';
     if (!empty($opts['reset_token'])) {
         $html .= '<input type="hidden" name="mjd_reset_token" value="' . e((string)$opts['reset_token']) . '">';
     }
@@ -260,20 +273,22 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
             }
             if ($templateName !== '') {
                 $memberId = (int)($_POST['mjd_ctx_member'] ?? $_SESSION['member_id'] ?? 0);
-                $photos = ['photo' => '', 'logo' => ''];
+                $photos = ['photo' => '', 'logo' => '', 'cover' => ''];
                 if ($memberId > 0 && tableExists($pdo, 'users_meta')) {
-                    $meta = $pdo->prepare("SELECT `key`,`value` FROM users_meta WHERE `database`='users_data' AND database_id=? AND `key` IN ('profile_photo','company_logo') ORDER BY meta_id DESC");
+                    $meta = $pdo->prepare("SELECT `key`,`value` FROM users_meta WHERE `database`='users_data' AND database_id=? AND `key` IN ('profile_photo','company_logo','cover_photo') ORDER BY meta_id DESC");
                     $meta->execute([$memberId]);
                     foreach ($meta->fetchAll(PDO::FETCH_ASSOC) as $image) {
-                        $key = $image['key'] === 'company_logo' ? 'logo' : 'photo';
+                        $key = $image['key'] === 'company_logo' ? 'logo' : ($image['key'] === 'cover_photo' ? 'cover' : 'photo');
                         if ($photos[$key] === '') $photos[$key] = (string)$image['value'];
                     }
                 }
                 if ($memberId > 0 && tableExists($pdo, 'users_photo')) {
                     $q = $pdo->prepare('SELECT type,file FROM users_photo WHERE user_id=? ORDER BY photo_id DESC'); $q->execute([$memberId]);
-                    foreach ($q->fetchAll() as $r) if (($r['type'] === 'photo' && $photos['photo'] === '') || ($r['type'] === 'logo' && $photos['logo'] === '')) $photos[$r['type']] = (string)$r['file'];
+                    foreach ($q->fetchAll() as $r) { $key = $r['type'] === 'cover_photo' ? 'cover' : (string)$r['type']; if (isset($photos[$key]) && $photos[$key] === '') $photos[$key] = (string)$r['file']; }
                 }
-                return render_form_php_template($templateName, ['mjd_member_photos' => $photos, 'mjd_member_id' => $memberId, 'mjd_form_errors' => $errors]);
+                $memberPlanSettings = [];
+                if ($memberId > 0) { $planQ=$pdo->prepare('SELECT subscription_id FROM users_data WHERE user_id=? LIMIT 1');$planQ->execute([$memberId]);$memberPlanSettings=membership_settings_for($pdo,(int)$planQ->fetchColumn()); }
+                return render_form_php_template($templateName, ['mjd_member_photos' => $photos, 'mjd_member_id' => $memberId, 'mjd_form_errors' => $errors, 'mjd_member_plan_settings' => $memberPlanSettings]);
             }
             if (preg_match('/^\s*\[widget=([^\]\r\n]+)\]/i', $content, $widgetMatch)) {
                 return render_database_widget($pdo, $widgetMatch[1]);
@@ -316,7 +331,8 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
                 if ($isRating) {
                     $control .= '<label class="mjd-rating-choice" title="' . e($opt) . ' out of 5"><input type="radio" name="' . e($name) . '" value="' . e($opt) . '"' . ((string)$value === $opt ? ' checked' : '') . '><span aria-hidden="true">★</span><span class="sr-only">' . e($opt) . ' out of 5</span></label>';
                 } else {
-                    $control .= '<label class="mjd-check"><input type="radio" name="' . e($name) . '" value="' . e($opt) . '"' . ((string)$value === $opt ? ' checked' : '') . '> ' . e($opt) . '</label>';
+                    $isDefaultBilling = $name === 'billing_cycle' && (string)$value === '' && $opt === 'annually';
+                    $control .= '<label class="mjd-check"><input type="radio" name="' . e($name) . '" value="' . e($opt) . '"' . (((string)$value === $opt || $isDefaultBilling) ? ' checked' : '') . '> <span class="mjd-choice-label">' . e($opt) . '</span></label>';
                 }
             }
             $control .= '</div>';
@@ -348,10 +364,16 @@ function render_field(PDO $pdo, array $form, array $f, array $old, array $errors
             // text, email, tel, url, number, password, date, datetime-local ...
             $inputTypes = ['email' => 'email', 'tel' => 'tel', 'url' => 'url', 'number' => 'number', 'password' => 'password', 'date' => 'date', 'datetime-local' => 'datetime-local'];
             $inputType = $inputTypes[$type] ?? 'text';
-            $control = '<input class="' . e($class) . '" type="' . $inputType . '"' . $attrs . ($inputType === 'password' ? '' : ' value="' . e((string)$value) . '"') . ($inputType === 'password' ? ' autocomplete="new-password"' : '') . '>';
+            $control = '<input class="' . e($class) . '" type="' . $inputType . '"' . $attrs . ($inputType === 'password' ? '' : ' value="' . e((string)$value) . '"') . ($inputType === 'password' ? ' autocomplete="' . ($form['name'] === 'member_login' ? 'current-password' : 'new-password') . '"' : '') . '>';
+            if ($form['name'] === 'member_login' && $inputType === 'password') {
+                $control = '<div class="mjd-password-wrap">' . $control . '<button type="button" class="mjd-password-toggle" aria-label="Show password" aria-pressed="false"><i class="fa fa-eye" aria-hidden="true"></i></button></div>';
+            }
     }
 
-    $html  = '<div class="mjd-field mjd-type-' . e($type) . ' ' . e($f['displayClass']) . '"' . ($f['outerId'] !== '' ? ' id="' . e($f['outerId']) . '"' : '') . ' data-field="' . e($name) . '">';
+    $gridClass = in_array($form['name'], ['checkout_paid_form','checkout_free_form'], true)
+        ? (in_array($name, ['billing_cycle','promo_code','savebutton'], true) || $type === 'section' || $type === 'submit' ? 'col-12' : 'col-md-6')
+        : '';
+    $html  = '<div class="mjd-field ' . $gridClass . ' mjd-type-' . e($type) . ' ' . e($f['displayClass']) . '"' . ($f['outerId'] !== '' ? ' id="' . e($f['outerId']) . '"' : '') . ' data-field="' . e($name) . '">';
     $html .= '<label class="mjd-label" for="' . e($id) . '">' . ($req ? '<span class="mjd-star">*</span> ' : '') . e(strip_tags($label)) . '</label>';
     if ($form['name'] === 'member_review_form' && $name === 'review_description') {
         $control = '<div class="mjd-review-text-wrap">' . $control . '<div class="mjd-review-text-counter">Words : <span data-word-count>0</span>　 Characters : <span data-char-count>0</span></div></div>';
